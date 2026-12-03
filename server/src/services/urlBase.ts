@@ -70,6 +70,18 @@ export function artworkUrlForClient(url: string): string {
 
 /** scheme://host:port plus the client's URL base: where a client's HTTP API lives. */
 export function clientBaseUrl(client: Pick<DownloadClient, "host" | "port" | "useSsl" | "urlBase">): string {
-  const scheme = client.useSsl ? "https" : "http";
-  return `${scheme}://${client.host}:${client.port}${normalizeUrlBase(client.urlBase)}`;
+  const typed = String(client.host ?? "").trim();
+  const scheme = client.useSsl || /^https:\/\//i.test(typed) ? "https" : "http";
+  return `${scheme}://${clientHostName(typed)}:${client.port}${normalizeUrlBase(client.urlBase)}`;
+}
+
+/** Only the host name from what was typed in a client's Host box. People paste the address they open the client at:
+ * "http://192.168.1.40" became "http://http://192.168.1.40:8080", and every request failed with "host name not found"
+ * for a host called "http" (issue #53). A scheme, a path or trailing slash, and a port (the Port box is the one used)
+ * are dropped; "[::1]:8080" keeps its brackets. */
+export function clientHostName(raw: string | null | undefined): string {
+  let host = String(raw ?? "").trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  host = host.replace(/^[^@/?#]*@/, "").replace(/[/?#].*$/, "");
+  if (host.startsWith("[")) return host.replace(/^(\[[^\]]*\]):\d*$/, "$1");
+  return (host.match(/:/g) ?? []).length === 1 ? host.replace(/:\d*$/, "") : host;
 }
