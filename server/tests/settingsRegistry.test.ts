@@ -113,7 +113,8 @@ describe("the registry matches the keys the code uses (ST18)", () => {
 
   it.skipIf(!fs.existsSync(webSrc) && process.env.AONARR_REQUIRE_REPO_FILES !== "1")("lists every key the Settings page and the System page write or read", () => {
     expect(fs.existsSync(webSrc), "AONARR_REQUIRE_REPO_FILES=1 needs the whole repository mounted").toBe(true);
-    const files = sourceFiles(webSrc, [".ts", ".tsx"]);
+    // ThrottlearrPanel's `settings` is Throttlearr's own settings object (PUT /api/throttlearr/settings), not AoNarr's.
+    const files = sourceFiles(webSrc, [".ts", ".tsx"]).filter((file) => !file.endsWith("ThrottlearrPanel.tsx"));
     const written = keysUsedBy(files, /\b(?:saveSetting|saveSettingOrThrow)\(\s*"([A-Za-z0-9_.]+)"/g);
     const read = keysUsedBy(files, /\bsettings\.([A-Za-z][A-Za-z0-9_]*)\b/g);
     const missing = [...written, ...read].filter(([key]) => !isKnownSettingKey(key)).map(([key, file]) => `${key} (${file})`);
