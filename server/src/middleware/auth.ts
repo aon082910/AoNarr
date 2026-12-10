@@ -57,6 +57,47 @@ function isBuiltInPrivateAddress(addr: string): boolean {
   );
 }
 
+/** The `trustedProxies` setting as ranges, parsed again only when the text changes. Null when it is empty. */
+let trustedProxiesText = "";
+let trustedProxiesParsed: FilterEntry[] = [];
+
+function configuredTrustedProxies(): FilterEntry[] | null {
+  const text = (getSetting("trustedProxies") ?? "").trim();
+  if (text !== trustedProxiesText) {
+    trustedProxiesText = text;
+    trustedProxiesParsed = parseBypassFilter(text).filter((entry) => entry.kind !== "name");
+  }
+  return text ? trustedProxiesParsed : null;
+}
+
+function isLoopbackAddress(addr: string): boolean {
+  const ip = addr.replace(/^::ffff:/, "");
+  return ip === "::1" || /^127\./.test(ip);
+}
+
+/** Loopback is always believed: the single-container image's own nginx connects from there, and nothing else on the network can. */
+function isTrustedProxy(addr: string, listed: FilterEntry[]): boolean {
+  return isLoopbackAddress(addr) || matchesBypassFilter(addr.replace(/^::ffff:/, ""), listed);
+}
+
+/** Private peers whose forwarding headers were ignored in the last day because they are not on the Trusted proxies list; read by the Health report. */
+const ignoredProxyAt: number[] = [];
+let lastIgnoredProxy = "";
+const ignoredProxyCounted = new WeakSet<Request>();
+
+function noteIgnoredProxy(req: Request, peer: string): void {
+  // clientIp() runs several times for one request; it is one observation.
+  if (ignoredProxyCounted.has(req)) return;
+  ignoredProxyCounted.add(req);
+  remember(ignoredProxyAt);
+  lastIgnoredProxy = peer.replace(/^::ffff:/, "");
+}
+
+export function ignoredProxyObservations(): { count: number; lastPeer: string } {
+  const cutoff = Date.now() - OBSERVATION_WINDOW_MS;
+  return { count: ignoredProxyAt.filter((at) => at >= cutoff).length, lastPeer: lastIgnoredProxy };
+}
+
 /**
  * The address to key rate limits on. Every shipped deployment puts nginx in front of this
  * process (combined image: same container; split images: docker network), and it sets
@@ -64,14 +105,34 @@ function isBuiltInPrivateAddress(addr: string): boolean {
  * request, collapsing all users into one shared lockout bucket (10 bad API-key attempts from one
  * stranger would 429 the real admin too). Only honored when the direct peer is a private/loopback
  * address, so an X-Real-IP header arriving straight from the internet can't spoof the key.
+ *
+ * With the Trusted proxies setting filled in, only loopback and the listed addresses are believed instead of every
+ * private peer (a device on the LAN that reaches this port directly can otherwise name any address it likes), and the
+ * visitor is read from X-Forwarded-For: the last address in the chain that is not itself a trusted proxy. That also
+ * looks past a second proxy in front of nginx, where X-Real-IP only ever names that proxy.
  */
 export function clientIp(req: Request): string {
   const peer = req.socket.remoteAddress ?? req.ip ?? "unknown";
-  const realIp = req.header("X-Real-IP");
-  // The proxy in front (nginx on loopback or the docker network) is trusted by the built-in private ranges, not by the Local
-  // networks list: that list says which VISITORS are local, and the proxy's own address need not be on it.
-  if (realIp && isBuiltInPrivateAddress(peer)) return realIp.trim();
-  return peer;
+  const realIp = req.header("X-Real-IP")?.trim();
+  const trusted = configuredTrustedProxies();
+  if (!trusted) {
+    // The proxy in front (nginx on loopback or the docker network) is trusted by the built-in private ranges, not by the Local
+    // networks list: that list says which VISITORS are local, and the proxy's own address need not be on it.
+    if (realIp && isBuiltInPrivateAddress(peer)) return realIp;
+    return peer;
+  }
+  const forwarded = req.header("X-Forwarded-For") ?? "";
+  if (!isTrustedProxy(peer, trusted)) {
+    if ((realIp || forwarded) && isBuiltInPrivateAddress(peer)) noteIgnoredProxy(req, peer);
+    return peer;
+  }
+  const chain = forwarded.split(",").map((address) => address.trim()).filter(Boolean);
+  if (chain.length === 0) return realIp || peer;
+  // Read from the end: each trusted proxy appended the address it saw, and anything a visitor sent sits in front of those.
+  for (let i = chain.length - 1; i >= 0; i--) {
+    if (!isTrustedProxy(chain[i], trusted)) return chain[i];
+  }
+  return chain[0];
 }
 
 /**
