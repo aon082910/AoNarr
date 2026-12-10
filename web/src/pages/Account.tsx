@@ -26,6 +26,7 @@ export default function Account() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [passwordCode, setPasswordCode] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [changingPassword, setChangingPassword] = useState(false);
 
@@ -132,10 +133,11 @@ export default function Account() {
     setChangingPassword(true);
     setPasswordError(null);
     try {
-      await api.post("/auth/password", { currentPassword, newPassword });
+      await api.post("/auth/password", { currentPassword, newPassword, ...(enabled ? { code: passwordCode } : {}) });
       setCurrentPassword("");
       setNewPassword("");
       setConfirmNewPassword("");
+      setPasswordCode("");
       notify.success("Password changed. Your other devices have been signed out.");
     } catch (err) {
       setPasswordError((err as Error).message);
@@ -398,6 +400,18 @@ export default function Account() {
             value={confirmNewPassword}
             onChange={(e) => setConfirmNewPassword(e.target.value)}
           />
+          {enabled && (
+            <>
+              <label htmlFor="account-password-2fa-code">2FA code</label>
+              <input
+                id="account-password-2fa-code"
+                autoComplete="one-time-code"
+                value={passwordCode}
+                onChange={(e) => setPasswordCode(e.target.value)}
+                maxLength={6}
+              />
+            </>
+          )}
           {passwordError && <p style={{ color: "var(--danger)" }}>{passwordError}</p>}
           <button type="submit" disabled={changingPassword}>
             {changingPassword ? "Changing..." : "Change password"}

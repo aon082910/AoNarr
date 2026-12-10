@@ -253,13 +253,14 @@ authRouter.post(
   })
 );
 
-/** Self-service password change for the logged-in account. The current password is asked for again
- * so a session token alone (a shared or leaked one, a browser left open) can't take the account over. */
+/** Self-service password change for the logged-in account. The current password is asked for again,
+ * and the 2FA code when the account has one, so a session token alone (a shared or leaked one, a
+ * browser left open) can't take the account over. */
 authRouter.post(
   "/password",
   asyncHandler(async (req, res) => {
     if (!req.auth?.user) throw new HttpError(401, "Not authenticated");
-    const { currentPassword, newPassword } = req.body ?? {};
+    const { currentPassword, newPassword, code } = req.body ?? {};
     if (typeof currentPassword !== "string" || !currentPassword) throw new HttpError(400, "currentPassword is required");
     if (typeof newPassword !== "string" || newPassword.length < 8) {
       throw new HttpError(400, "New password must be at least 8 characters");
@@ -275,11 +276,14 @@ authRouter.post(
     // Counted before the first await and cleared on success, same as /login: parallel guesses can't all pass the check.
     recordFailure(rateLimitKey);
 
-    const user = (await db.prepare("SELECT password_hash FROM users WHERE id = ?").get(req.auth.user.id)) as
-      | { password_hash: string }
+    const user = (await db.prepare("SELECT password_hash, totp_secret, totp_enabled FROM users WHERE id = ?").get(req.auth.user.id)) as
+      | { password_hash: string; totp_secret: string | null; totp_enabled: number }
       | undefined;
     // A 400, not a 401: the web client reads a 401 as an expired session and signs the user out.
     if (!user || !verifyPassword(currentPassword, user.password_hash)) throw new HttpError(400, "Current password is incorrect");
+    if (user.totp_enabled && (!user.totp_secret || !verifyTotp(user.totp_secret, typeof code === "string" ? code : ""))) {
+      throw new HttpError(400, code ? "Invalid 2FA code" : "Enter your 2FA code to change your password");
+    }
     recordSuccess(rateLimitKey);
 
     await db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), req.auth.user.id);
