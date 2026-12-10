@@ -35,6 +35,7 @@ import { loadDisplayPreferences } from "../context/AuthContext.js";
 import { useSortableTable } from "../hooks/useSortableTable.js";
 import { TrashIcon, FolderIcon, ArrowUpIcon, ArrowDownIcon } from "../components/ActionIcons.js";
 import QualityOrderEditor from "../components/QualityOrderEditor.js";
+import TotpQrCode from "../components/TotpQrCode.js";
 import { isOffByDefault, profileLadder, qualityNote } from "../utils/qualityOrder.js";
 import { notify } from "../utils/notify.js";
 import { confirmDialog } from "../utils/confirmDialog.js";
@@ -2047,10 +2048,10 @@ export default function Settings() {
         ) : totpSetup ? (
           <>
             <p style={{ fontSize: "0.85rem" }}>
-              Add this to an authenticator app (Google Authenticator, Authy, 1Password, etc.) —
-              scan-by-URL isn't available here, so enter the secret manually as a "time-based"
-              key:
+              Scan this with an authenticator app (Google Authenticator, Authy, 1Password, etc.),
+              or enter the secret manually as a "time-based" key:
             </p>
+            <TotpQrCode otpauthUrl={totpSetup.otpauthUrl} />
             <label htmlFor="settings-secret-7">Secret</label>
             <input id="settings-secret-7" value={totpSetup.secret} readOnly />
             <label htmlFor="settings-otpauth-url-some-apps-accept-pasting-thi-8">otpauth URL (some apps accept pasting this directly)</label>
