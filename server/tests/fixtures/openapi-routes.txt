@@ -259,6 +259,7 @@ POST /api/auth/login  [open]
 POST /api/auth/login/totp  [open]
 POST /api/auth/logout
 POST /api/auth/me/avatar
+POST /api/auth/password
 POST /api/auth/setup  [open]
 POST /api/auth/stream-ticket
 POST /api/auth/totp/disable

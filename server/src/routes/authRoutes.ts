@@ -253,9 +253,48 @@ authRouter.post(
   })
 );
 
+/** Self-service password change for the logged-in account. The current password is asked for again
+ * so a session token alone (a shared or leaked one, a browser left open) can't take the account over. */
+authRouter.post(
+  "/password",
+  asyncHandler(async (req, res) => {
+    if (!req.auth?.user) throw new HttpError(401, "Not authenticated");
+    const { currentPassword, newPassword } = req.body ?? {};
+    if (typeof currentPassword !== "string" || !currentPassword) throw new HttpError(400, "currentPassword is required");
+    if (typeof newPassword !== "string" || newPassword.length < 8) {
+      throw new HttpError(400, "New password must be at least 8 characters");
+    }
+
+    // Keyed per account, not per IP: whoever holds the session would otherwise get unlimited guesses at the password.
+    const rateLimitKey = `password:${req.auth.user.id}`;
+    const rateLimit = checkRateLimit(rateLimitKey);
+    if (!rateLimit.allowed) {
+      res.status(429).json({ error: "Too many failed attempts. Try again later.", retryAfterSeconds: rateLimit.retryAfterSeconds });
+      return;
+    }
+    // Counted before the first await and cleared on success, same as /login: parallel guesses can't all pass the check.
+    recordFailure(rateLimitKey);
+
+    const user = (await db.prepare("SELECT password_hash FROM users WHERE id = ?").get(req.auth.user.id)) as
+      | { password_hash: string }
+      | undefined;
+    // A 400, not a 401: the web client reads a 401 as an expired session and signs the user out.
+    if (!user || !verifyPassword(currentPassword, user.password_hash)) throw new HttpError(400, "Current password is incorrect");
+    recordSuccess(rateLimitKey);
+
+    await db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), req.auth.user.id);
+    // Sessions opened under the old password end here, as with an admin's reset; the one making the change stays.
+    await db
+      .prepare("DELETE FROM sessions WHERE user_id = ? AND token <> ?")
+      .run(req.auth.user.id, req.header("X-Session-Token") ?? "");
+    logAuditEvent(req.auth.user.id, req.auth.user.username, "password_changed");
+    res.status(204).send();
+  })
+);
+
 /** Self-service profile fields — display name, bio, and a free-form list of social/website links.
- * Deliberately NOT username/password here: those stay admin-managed via PATCH /api/users/:id (a
- * household account can't rename or re-key itself), same boundary the TOTP routes above already
+ * Deliberately NOT the username here: that stays admin-managed via PATCH /api/users/:id (a
+ * household account can't rename itself), same boundary the TOTP routes above already
  * draw between "manage my own account" and "manage the account." */
 authRouter.patch(
   "/me",

@@ -7,7 +7,7 @@ import { GlobeIcon, PlusCircleIcon, UserIcon } from "../components/NavIcons.js";
 import DesignPicker from "../components/DesignPicker.js";
 import type { SocialLink, User } from "../types.js";
 
-/** Self-service profile (photo, display name, bio, social links) plus two-factor setup for the
+/** Self-service profile (photo, display name, bio, social links) plus password change and two-factor setup for the
  * logged-in account — household or admin-via-session. Reachable by everyone (unlike Settings,
  * which is admin-only). Laid out as an actual full-page profile (banner + overlapping avatar +
  * centered identity block, Profile/Security tabs) rather than a settings-form box — the page
@@ -22,6 +22,12 @@ export default function Account() {
   const [code, setCode] = useState("");
   const [disableCode, setDisableCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [changingPassword, setChangingPassword] = useState(false);
 
   const [displayName, setDisplayName] = useState(auth.user?.displayName ?? "");
   const [bio, setBio] = useState(auth.user?.bio ?? "");
@@ -109,6 +115,32 @@ export default function Account() {
       await refresh();
     } catch (err) {
       setError((err as Error).message);
+    }
+  }
+
+  async function changePassword(e: FormEvent) {
+    e.preventDefault();
+    if (!currentPassword || !newPassword) return;
+    if (newPassword.length < 8) {
+      setPasswordError("New password must be at least 8 characters");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError("Passwords don't match");
+      return;
+    }
+    setChangingPassword(true);
+    setPasswordError(null);
+    try {
+      await api.post("/auth/password", { currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      notify.success("Password changed. Your other devices have been signed out.");
+    } catch (err) {
+      setPasswordError((err as Error).message);
+    } finally {
+      setChangingPassword(false);
     }
   }
 
@@ -340,6 +372,38 @@ export default function Account() {
       </div>
 
       <div style={{ display: tab === "security" ? undefined : "none" }}>
+        <h2>Password</h2>
+        <form className="form-panel" onSubmit={changePassword} style={{ maxWidth: 420 }}>
+          <label htmlFor="account-current-password">Current password</label>
+          <input
+            id="account-current-password"
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+          />
+          <label htmlFor="account-new-password">New password</label>
+          <input
+            id="account-new-password"
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+          />
+          <label htmlFor="account-confirm-new-password">Confirm new password</label>
+          <input
+            id="account-confirm-new-password"
+            type="password"
+            autoComplete="new-password"
+            value={confirmNewPassword}
+            onChange={(e) => setConfirmNewPassword(e.target.value)}
+          />
+          {passwordError && <p style={{ color: "var(--danger)" }}>{passwordError}</p>}
+          <button type="submit" disabled={changingPassword}>
+            {changingPassword ? "Changing..." : "Change password"}
+          </button>
+        </form>
+
         <h2>Two-factor authentication</h2>
         <div className="form-panel" style={{ maxWidth: 420 }}>
           {error && <p style={{ color: "var(--danger)" }}>{error}</p>}

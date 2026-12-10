@@ -32,6 +32,7 @@ const EVENT_LABELS: Record<string, string> = {
   user_created: "Created user",
   user_deleted: "Deleted user",
   user_password_reset: "Reset user password",
+  password_changed: "Changed own password",
   admin_account_created: "Created admin account",
   media_added: "Added media",
   media_deleted: "Deleted media",
