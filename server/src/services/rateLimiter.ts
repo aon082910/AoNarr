@@ -34,19 +34,23 @@ export function checkRateLimit(key: string): { allowed: boolean; retryAfterSecon
   return { allowed: true };
 }
 
-export function recordFailure(key: string): void {
+/** Counts a failure. True when this failure is the one that starts a lockout, so the caller can put it in the audit log once. */
+export function recordFailure(key: string): boolean {
   const now = Date.now();
   const bucket = buckets.get(key);
 
   if (!bucket || now - bucket.windowStart > WINDOW_MS) {
     buckets.set(key, { failures: 1, windowStart: now, lockedUntil: null });
-    return;
+    return false;
   }
 
   bucket.failures++;
   if (bucket.failures >= MAX_FAILURES) {
+    const startsLockout = bucket.lockedUntil === null;
     bucket.lockedUntil = now + LOCKOUT_MS;
+    return startsLockout;
   }
+  return false;
 }
 
 export function recordSuccess(key: string): void {

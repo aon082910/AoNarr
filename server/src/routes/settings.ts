@@ -13,7 +13,7 @@ import { sendTestNotification } from "../services/notifications.js";
 import { fetchWatchedFiles, getMediaServerConfig } from "../services/mediaServer.js";
 import { checkRateLimit, recordFailure, recordSuccess } from "../services/rateLimiter.js";
 import { normalizeProfileLanguage } from "../services/profileLanguage.js";
-import { auditActor, logAuditEvent } from "../services/audit.js";
+import { auditActor, logAuditEvent, logLockout } from "../services/audit.js";
 import { exportAutoTagRules, importAutoTagRules } from "../services/autoTag.js";
 
 export const settingsRouter = Router();
@@ -621,7 +621,7 @@ settingsRouter.post(
 
     const ok = verifyTotp(secret, req.body?.code ?? "");
     if (ok) recordSuccess(rateLimitKey);
-    else recordFailure(rateLimitKey);
+    else if (recordFailure(rateLimitKey)) logLockout(null, "admin", "API key 2FA code", clientIp(req));
     res.json({ ok });
   })
 );
