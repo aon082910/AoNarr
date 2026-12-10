@@ -101,3 +101,49 @@ describe("PATCH /api/users/:id — a rejected field leaves the whole edit unappl
     expect(audit[0].detail).toContain("username → valid-renamed");
   });
 });
+
+// First-run setup, invite signup and the AONARR_ADMIN_PASSWORD bootstrap all ask for 8 characters; an admin creating or
+// resetting an account was the one way to set a shorter password.
+describe("a password an admin sets must be at least 8 characters", () => {
+  it("refuses to create a user with a shorter password", async () => {
+    const res = await request(app).post("/api/users").set("X-Api-Key", apiKey).send({ username: "short-create", password: "1234567" });
+
+    expect(res.status).toBe(400);
+    expect(await db.prepare("SELECT 1 AS found FROM users WHERE username = 'short-create'").get()).toBeUndefined();
+  });
+
+  it("creates a user with a password of exactly 8 characters", async () => {
+    const res = await request(app).post("/api/users").set("X-Api-Key", apiKey).send({ username: "exact-create", password: "12345678" });
+    expect(res.status).toBe(201);
+  });
+
+  it("refuses a shorter password on reset and keeps the rest of the edit from applying", async () => {
+    const id = await createUser("short-reset");
+    const before = await userRow(id);
+
+    const res = await request(app).patch(`/api/users/${id}`).set("X-Api-Key", apiKey).send({ username: "short-reset-renamed", password: "1234567" });
+
+    expect(res.status).toBe(400);
+    expect(await userRow(id)).toEqual(before);
+  });
+
+  it("refuses a password that is not text", async () => {
+    const id = await createUser("not-text");
+    const before = await userRow(id);
+
+    const res = await request(app).patch(`/api/users/${id}`).set("X-Api-Key", apiKey).send({ password: 123456789 });
+
+    expect(res.status).toBe(400);
+    expect(await userRow(id)).toEqual(before);
+  });
+
+  it("still leaves the password alone when an edit sends none", async () => {
+    const id = await createUser("no-password-edit");
+    const before = await userRow(id);
+
+    const res = await request(app).patch(`/api/users/${id}`).set("X-Api-Key", apiKey).send({ autoApprove: true });
+
+    expect(res.status).toBe(200);
+    expect((await userRow(id)).password_hash).toBe(before.password_hash);
+  });
+});
