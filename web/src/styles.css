@@ -101,11 +101,11 @@ body {
 .sidebar--collapsed a.active { border-right: none; }
 .sidebar--collapsed a > span { justify-content: center; width: 100%; }
 .sidebar--collapsed .nav-label,
-.sidebar--collapsed .sidebar-hint,
-.sidebar--collapsed .sidebar-footer,
-.sidebar--collapsed .sidebar-customize {
+.sidebar--collapsed .sidebar-hint {
   display: none;
 }
+/* The footer stays in the rail as icons alone, centered like the links. */
+.sidebar--collapsed .sidebar-footer .link-button { justify-content: center; padding-left: 0; padding-right: 0; }
 
 .content {
   flex: 1;
@@ -386,8 +386,11 @@ button.link-button {
   text-align: left;
   cursor: pointer;
 }
+/* An icon and its label side by side, as in the links above (NavLinkContent in App.tsx). */
 .sidebar-footer .link-button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
   padding: 10px 20px;
   font-size: 0.95rem;

@@ -7,7 +7,7 @@ function getStoredWidth(): "centered" | "full" {
   return localStorage.getItem(STORAGE_KEY) === "full" ? "full" : "centered";
 }
 
-export default function LayoutWidthToggle({ className = "link-button" }: { className?: string }) {
+export default function LayoutWidthToggle({ className = "link-button", withLabel = false }: { className?: string; withLabel?: boolean }) {
   const [width, setWidth] = useState<"centered" | "full">(getStoredWidth());
 
   function toggle() {
@@ -23,6 +23,7 @@ export default function LayoutWidthToggle({ className = "link-button" }: { class
   return (
     <button type="button" className={className} onClick={toggle} title={label} aria-label={label}>
       {width === "full" ? <MinimizeIcon /> : <MaximizeIcon />}
+      {withLabel && <span className="nav-label">{width === "full" ? "Centered layout" : "Full-width layout"}</span>}
     </button>
   );
 }
