@@ -27,6 +27,14 @@ describe("rateLimiter", () => {
     expect(result.retryAfterSeconds).toBeGreaterThan(0);
   });
 
+  it("recordFailure says when a failure starts a lockout: once, on the failure that reaches the threshold", () => {
+    const key = "reports-lockout";
+    for (let i = 0; i < 9; i++) expect(recordFailure(key)).toBe(false);
+    expect(recordFailure(key)).toBe(true);
+    // Further failures while already locked out are the same lockout, not a new one.
+    expect(recordFailure(key)).toBe(false);
+  });
+
   it("recordSuccess immediately clears a bucket, even one that was building toward lockout", () => {
     const key = "success-clears";
     for (let i = 0; i < 9; i++) recordFailure(key);

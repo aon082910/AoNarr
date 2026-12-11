@@ -24,6 +24,7 @@ interface AuditLogResponse {
 const EVENT_LABELS: Record<string, string> = {
   login: "Logged in",
   login_failed: "Failed login attempt",
+  lockout: "Locked out after repeated failures",
   logout: "Logged out",
   request_submitted: "Submitted request",
   request_auto_approved: "Request auto-approved",
