@@ -2039,7 +2039,7 @@ export default function Settings() {
               <span className="badge ok">Enabled</span>
             </p>
             <label htmlFor="settings-enter-a-current-code-to-disable-6">Enter a current code to disable</label>
-            <input id="settings-enter-a-current-code-to-disable-6" value={totpDisableCode} onChange={(e) => setTotpDisableCode(e.target.value)} maxLength={6} />
+            <input id="settings-enter-a-current-code-to-disable-6" autoComplete="one-time-code" value={totpDisableCode} onChange={(e) => setTotpDisableCode(e.target.value)} maxLength={6} />
             <button type="button" className="danger" onClick={disableTotp}>
               Disable 2FA
             </button>
@@ -2056,7 +2056,7 @@ export default function Settings() {
             <label htmlFor="settings-otpauth-url-some-apps-accept-pasting-thi-8">otpauth URL (some apps accept pasting this directly)</label>
             <input id="settings-otpauth-url-some-apps-accept-pasting-thi-8" value={totpSetup.otpauthUrl} readOnly />
             <label htmlFor="settings-enter-the-6-digit-code-from-your-app-to--9">Enter the 6-digit code from your app to confirm</label>
-            <input id="settings-enter-the-6-digit-code-from-your-app-to--9" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} maxLength={6} autoFocus />
+            <input id="settings-enter-the-6-digit-code-from-your-app-to--9" autoComplete="one-time-code" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} maxLength={6} autoFocus />
             <div style={{ display: "flex", gap: 8 }}>
               <button type="button" onClick={confirmTotpSetup}>
                 Confirm &amp; enable

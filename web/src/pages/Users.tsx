@@ -189,9 +189,9 @@ export default function Users() {
         <Modal title={mode === "add" ? "Add User" : `Edit — ${editingUser!.username}`} onClose={() => setMode(null)}>
           <form className="form-panel" onSubmit={submit} style={{ padding: 0 }}>
             <label htmlFor="users-username-2">Username</label>
-            <input id="users-username-2" value={username} onChange={(e) => setUsername(e.target.value)} required />
+            <input id="users-username-2" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} required />
             <label htmlFor="users-password-mode-add-leave-blank-to-keep-cu-3">Password{mode !== "add" && " (leave blank to keep current)"}</label>
-            <input id="users-password-mode-add-leave-blank-to-keep-cu-3" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required={mode === "add"} />
+            <input id="users-password-mode-add-leave-blank-to-keep-cu-3" autoComplete="new-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required={mode === "add"} />
             <label id="users-library-access-label">Library access</label>
             <div role="group" aria-labelledby="users-library-access-label" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
               {mediaTypes.map((t) => (
