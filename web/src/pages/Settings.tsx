@@ -1960,6 +1960,24 @@ export default function Settings() {
           proxy in front of AoNarr does not need to be on the list. A range larger than a /8 is refused.
         </p>
 
+        <label htmlFor="settings-trusted-proxies">Trusted proxies</label>
+        <input id="settings-trusted-proxies"
+          key={settings.trustedProxies ?? "trusted-proxies-empty"}
+          defaultValue={settings.trustedProxies ?? ""}
+          placeholder="empty — any private address may name the visitor (10.x, 172.16–31.x, 192.168.x, fd00::/8)"
+          onBlur={(e) => saveSetting("trustedProxies", e.target.value)}
+        />
+        <p style={{ color: "var(--muted)", fontSize: "0.8rem" }}>
+          Which proxies AoNarr believes when they say who the visitor is (<code>X-Forwarded-For</code>,{" "}
+          <code>X-Real-IP</code>): addresses and ranges such as <code>192.168.1.2, 172.18.0.0/16</code>, separated by
+          commas. That address is what a login lockout counts against. Left empty, any device on a private network is
+          believed. Set it when the API port can be reached without going through your proxy, or when a second reverse
+          proxy sits in front of AoNarr: list it and each visitor gets their own lockout instead of sharing the proxy's.
+          The server itself (<code>127.0.0.1</code>) is always trusted. With separate web and server containers, list
+          the web container's address or its Docker network too, or its headers are ignored; Health says so when that
+          happens. A range larger than a /8 is refused.
+        </p>
+
         <label htmlFor="settings-allowed-host-names">Allowed host names</label>
         <input id="settings-allowed-host-names"
           key={settings.allowedHosts ?? "allowed-hosts-empty"}
