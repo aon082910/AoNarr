@@ -18,6 +18,7 @@ import PromptModal from "./components/PromptModal.js";
 import Modal from "./components/Modal.js";
 import DropdownMenu from "./components/DropdownMenu.js";
 import { useMediaTypes } from "./hooks/useMediaTypes.js";
+import { useHiddenNavLinks } from "./hooks/useHiddenNavLinks.js";
 import { useCustomizableLayout } from "./hooks/useCustomizableLayout.js";
 import {
   HomeIcon,
@@ -231,10 +232,11 @@ export default function App() {
       .catch(() => {});
   }, [isAdmin]);
 
-  const libraryLinks: NavLinkDef[] = [
-    { to: "/library", label: "Overview", end: true, icon: <FilmIcon /> },
-    ...mediaTypes.map((t) => ({ to: `/library/${t.key}`, label: t.label, icon: <FilmIcon /> })),
-  ];
+  const { hiddenLinks, toggleLinkHidden } = useHiddenNavLinks();
+  const shown = (links: NavLinkDef[]) => links.filter((l) => !hiddenLinks.has(l.to));
+  // Overview is not offered for hiding: it lists every library, so it is the way back to one hidden here.
+  const libraryTypeLinks: NavLinkDef[] = mediaTypes.map((t) => ({ to: `/library/${t.key}`, label: t.label, icon: <FilmIcon /> }));
+  const libraryLinks: NavLinkDef[] = [{ to: "/library", label: "Overview", end: true, icon: <FilmIcon /> }, ...shown(libraryTypeLinks)];
   // Search is rendered as its own hardcoded link (like Dashboard) rather than living in this array,
   // since it belongs between Dashboard and Library in the fixed top-level order — everything else
   // that isn't Library renders after Library, so it can't get there through this array alone.
@@ -326,10 +328,34 @@ export default function App() {
   const groupByKey = new Map(adminGroupDefs.map((g) => [g.key, g]));
   const isMobile = typeof window !== "undefined" && window.matchMedia("(max-width: 768px)").matches;
 
+  const shownGroups = visibleGroups
+    .map((g) => ({ ...g, icon: groupByKey.get(g.key)?.icon, links: shown(groupByKey.get(g.key)?.links ?? []) }))
+    .filter((g) => g.links.length > 0);
+
+  const linkChooser = (title: string, links: NavLinkDef[]) => (
+    <details style={{ margin: "0 0 6px 22px", fontSize: "0.8rem" }}>
+      <summary style={{ cursor: "pointer", color: "var(--muted)" }}>
+        {title} ({shown(links).length} of {links.length} shown)
+      </summary>
+      {links.map((l) => (
+        <label
+          key={l.to}
+          style={{ display: "flex", alignItems: "center", gap: 6, margin: 0, padding: "2px 0", fontSize: "0.8rem", color: hiddenLinks.has(l.to) ? "var(--muted)" : "var(--text)" }}
+        >
+          <input type="checkbox" checked={!hiddenLinks.has(l.to)} onChange={() => toggleLinkHidden(l.to)} style={{ width: "auto", flex: "none" }} />
+          {l.label}
+        </label>
+      ))}
+    </details>
+  );
+
   const customizePanel = (
     <div style={{ padding: navPosition === "side" ? "4px 20px 8px" : "8px 4px" }}>
-      {orderedGroups.map((item, idx) => (
-        <div key={item.key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "3px 0", gap: 12 }}>
+      <div style={{ padding: "3px 0", fontSize: "0.8rem" }}>Library</div>
+      {linkChooser("Libraries", libraryTypeLinks)}
+      {isAdmin && orderedGroups.map((item, idx) => (
+        <div key={item.key}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "3px 0", gap: 12 }}>
           <label
             style={{
               display: "flex",
@@ -365,6 +391,8 @@ export default function App() {
               ↓
             </button>
           </div>
+        </div>
+        {linkChooser("Pages", groupByKey.get(item.key)?.links ?? [])}
         </div>
       ))}
       <label style={{ display: "flex", alignItems: "center", gap: 6, margin: "8px 0 0", fontSize: "0.8rem" }}>
@@ -470,15 +498,13 @@ export default function App() {
               </NavLink>
             ))}
 
-            {isAdmin && visibleGroups.map((g) => <SidebarGroup key={g.key} label={g.label} icon={groupByKey.get(g.key)?.icon} links={groupByKey.get(g.key)?.links ?? []} />)}
+            {isAdmin && shownGroups.map((g) => <SidebarGroup key={g.key} label={g.label} icon={g.icon} links={g.links} />)}
 
-            {isAdmin && (
-              <div className="sidebar-customize">
-                <button type="button" className="link-button" style={{ fontSize: "0.85rem" }} onClick={() => setCustomizingSidebar(true)}>
-                  Customize sections...
-                </button>
-              </div>
-            )}
+            <div className="sidebar-customize">
+              <button type="button" className="link-button" style={{ fontSize: "0.85rem" }} onClick={() => setCustomizingSidebar(true)}>
+                Customize sections...
+              </button>
+            </div>
 
             <div className="sidebar-footer" style={{ marginTop: "auto", display: "flex", flexDirection: "column" }}>
               <ThemeToggle />
@@ -511,13 +537,11 @@ export default function App() {
               <NavLinkContent icon={l.icon} label={l.label} />
             </NavLink>
           ))}
-          {isAdmin && visibleGroups.map((g) => <TopbarGroup key={g.key} label={g.label} icon={groupByKey.get(g.key)?.icon} links={groupByKey.get(g.key)?.links ?? []} />)}
+          {isAdmin && shownGroups.map((g) => <TopbarGroup key={g.key} label={g.label} icon={g.icon} links={g.links} />)}
           <div className="topbar-spacer" style={{ position: "relative" }}>
-            {isAdmin && (
-              <button type="button" className="topbar-action icon-only" onClick={() => setCustomizingSidebar(true)} title="Layout options" aria-label="Layout options">
-                ⚙
-              </button>
-            )}
+            <button type="button" className="topbar-action icon-only" onClick={() => setCustomizingSidebar(true)} title="Layout options" aria-label="Layout options">
+              ⚙
+            </button>
             <ThemeToggle className="topbar-action icon-only" />
             <DesignToggle className="topbar-action icon-only" />
             <LayoutWidthToggle className="topbar-action icon-only" />
@@ -529,7 +553,7 @@ export default function App() {
         </header>
       )}
 
-      {isAdmin && customizingSidebar && (
+      {customizingSidebar && (
         <Modal title="Customize Navigation" onClose={() => setCustomizingSidebar(false)}>
           {customizePanel}
         </Modal>
