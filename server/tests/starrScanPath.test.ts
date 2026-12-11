@@ -368,6 +368,17 @@ describe("a download the queue is tracking", () => {
     expect(Number(((await db.prepare("SELECT has_file FROM media_items WHERE id = ?").get(m.id)) as any).has_file)).toBe(0);
   });
 
+  it("is left to the queue when the queue knows its folder through a link", async () => {
+    const m = await movie();
+    const file = write(dl, `${MATRIX}/${MATRIX}.mkv`, "TRACKED");
+    const link = path.join(outside, "downloads-link");
+    fs.symlinkSync(dl, link);
+    await db.prepare("INSERT INTO queue (media_item_id, title, status, download_path, download_id) VALUES (?, ?, 'completed', ?, 'abc123')").run(m.id, MATRIX, path.join(link, MATRIX));
+    const { record } = await scan("radarr", { path: path.join(dl, MATRIX), importMode: "Move" });
+    expect(record.message).toMatch(/^Imported 0 of 1 .*1 left to the queue/);
+    expect(fs.readFileSync(file, "utf8")).toBe("TRACKED");
+  });
+
   it("is also what a download id the queue knows means: the files are not touched", async () => {
     const m = await movie();
     const file = write(dl, `${MATRIX}/${MATRIX}.mkv`, "BY ID");
