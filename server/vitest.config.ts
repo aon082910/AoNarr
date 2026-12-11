@@ -12,6 +12,8 @@ export default defineConfig({
     // Most suites feed the engine arbitrary release names; the product default (enforce) is tested explicitly.
     // A new install starts with Starr's per-minute size limits; the suite's fixtures use releases of any size.
     env: {
+      // Cron schedules run on the machine's clock, and the tests name their times in UTC.
+      TZ: "UTC",
       AONARR_STRICT_IDENTITY_DEFAULT: "log",
       AONARR_INDEXER_STARTUP_GRACE_MS: "0",
       AONARR_HEALTH_STARTUP_GRACE_MS: "0",
