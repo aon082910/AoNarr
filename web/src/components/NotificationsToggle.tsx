@@ -3,11 +3,12 @@ import { api } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.js";
 import { isPushSubscribed, subscribeToPush, unsubscribeFromPush } from "../utils/push.js";
 import { notify } from "../utils/notify.js";
+import { BellIcon } from "./NavIcons.js";
 
 const NO_CONNECTION_NOTE = "Nothing is sent: no Web push connection is on";
 const NO_CONNECTION_TITLE = "Event notifications go out only through a Web push connection, and none is switched on. Add or enable one under Settings > Notifications.";
 
-export default function NotificationsToggle({ className = "link-button" }: { className?: string }) {
+export default function NotificationsToggle({ className = "link-button", withIcon = false }: { className?: string; withIcon?: boolean }) {
   const { auth } = useAuth();
   const [subscribed, setSubscribed] = useState(false);
   const [supported, setSupported] = useState(true);
@@ -57,11 +58,14 @@ export default function NotificationsToggle({ className = "link-button" }: { cla
   }
 
   if (!supported) return null;
+  const label = subscribed ? "Disable notifications" : "Enable notifications";
 
   return (
     <>
-      <button type="button" className={className} onClick={toggle} disabled={busy} title={noConnection ? NO_CONNECTION_TITLE : undefined}>
-        {subscribed ? "Disable notifications" : "Enable notifications"}
+      {/* In the collapsed sidebar only the bell shows, so the button is named and titled by its label there. */}
+      <button type="button" className={className} onClick={toggle} disabled={busy} title={noConnection ? NO_CONNECTION_TITLE : withIcon ? label : undefined} aria-label={withIcon ? label : undefined}>
+        {withIcon && <BellIcon />}
+        <span className={withIcon ? "nav-label" : undefined}>{label}</span>
       </button>
       {/* The top bar has no room for a line of text: there the explanation is the button's tooltip. */}
       {noConnection && !className.includes("topbar-action") && (
