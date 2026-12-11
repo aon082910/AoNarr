@@ -184,7 +184,7 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
             Enter the 6-digit code from your authenticator app.
           </p>
           <label htmlFor="apikeygate-code-1">Code</label>
-          <input id="apikeygate-code-1" value={sessionTotpCode} onChange={(e) => setSessionTotpCode(e.target.value)} maxLength={6} autoFocus />
+          <input id="apikeygate-code-1" autoComplete="one-time-code" value={sessionTotpCode} onChange={(e) => setSessionTotpCode(e.target.value)} maxLength={6} autoFocus />
           {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
           <div style={{ display: "flex", gap: 8 }}>
             <button type="submit" disabled={checking}>
@@ -212,11 +212,11 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
             Create your admin account to finish setting up this instance.
           </p>
           <label htmlFor="apikeygate-username-2">Username</label>
-          <input id="apikeygate-username-2" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
+          <input id="apikeygate-username-2" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
           <label htmlFor="apikeygate-password-3">Password</label>
-          <input id="apikeygate-password-3" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <input id="apikeygate-password-3" autoComplete="new-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
           <label htmlFor="apikeygate-confirm-password-4">Confirm password</label>
-          <input id="apikeygate-confirm-password-4" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
+          <input id="apikeygate-confirm-password-4" autoComplete="new-password" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
           {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
           <button type="submit" disabled={checking}>
             {checking ? "Creating..." : "Create admin account"}
@@ -235,7 +235,7 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
             Enter the 6-digit code from your authenticator app.
           </p>
           <label htmlFor="apikeygate-code-5">Code</label>
-          <input id="apikeygate-code-5" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} maxLength={6} autoFocus />
+          <input id="apikeygate-code-5" autoComplete="one-time-code" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} maxLength={6} autoFocus />
           {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
           <div style={{ display: "flex", gap: 8 }}>
             <button type="submit" disabled={checking}>
@@ -275,9 +275,9 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
           <>
             <p style={{ color: "var(--muted)", fontSize: "0.85rem" }}>Sign in with your admin account.</p>
             <label htmlFor="apikeygate-username-6">Username</label>
-            <input id="apikeygate-username-6" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
+            <input id="apikeygate-username-6" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
             <label htmlFor="apikeygate-password-7">Password</label>
-            <input id="apikeygate-password-7" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <input id="apikeygate-password-7" autoComplete="current-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
           </>
         )}
 
@@ -287,9 +287,9 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
               Sign in with the household account an admin created for you in Settings → Users.
             </p>
             <label htmlFor="apikeygate-username-8">Username</label>
-            <input id="apikeygate-username-8" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
+            <input id="apikeygate-username-8" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
             <label htmlFor="apikeygate-password-9">Password</label>
-            <input id="apikeygate-password-9" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <input id="apikeygate-password-9" autoComplete="current-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
           </>
         )}
 

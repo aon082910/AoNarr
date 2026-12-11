@@ -171,12 +171,12 @@ export default function Account() {
               password — the API key keeps working for scripts and integrations.
             </p>
             <label htmlFor="account-admin-username">Username</label>
-            <input id="account-admin-username" value={adminUsername} onChange={(e) => setAdminUsername(e.target.value)} />
+            <input id="account-admin-username" autoComplete="username" value={adminUsername} onChange={(e) => setAdminUsername(e.target.value)} />
             <label htmlFor="account-admin-password">Password</label>
-            <input id="account-admin-password" type="password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} />
+            <input id="account-admin-password" autoComplete="new-password" type="password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} />
             <label htmlFor="account-admin-confirm-password">Confirm password</label>
             <input
-              id="account-admin-confirm-password"
+              id="account-admin-confirm-password" autoComplete="new-password"
               type="password"
               value={adminConfirmPassword}
               onChange={(e) => setAdminConfirmPassword(e.target.value)}
@@ -347,7 +347,7 @@ export default function Account() {
             <>
               <p>Two-factor authentication is enabled on this account.</p>
               <label htmlFor="account-enter-a-code-to-disable-it-1">Enter a code to disable it</label>
-              <input id="account-enter-a-code-to-disable-it-1" value={disableCode} onChange={(e) => setDisableCode(e.target.value)} maxLength={6} />
+              <input id="account-enter-a-code-to-disable-it-1" autoComplete="one-time-code" value={disableCode} onChange={(e) => setDisableCode(e.target.value)} maxLength={6} />
               <button type="button" className="danger" onClick={disable}>
                 Disable 2FA
               </button>
@@ -360,7 +360,7 @@ export default function Account() {
               <label htmlFor="account-otpauth-url-3">otpauth URL</label>
               <input id="account-otpauth-url-3" value={totpSetup.otpauthUrl} readOnly />
               <label htmlFor="account-enter-the-6-digit-code-to-confirm-4">Enter the 6-digit code to confirm</label>
-              <input id="account-enter-the-6-digit-code-to-confirm-4" value={code} onChange={(e) => setCode(e.target.value)} maxLength={6} autoFocus />
+              <input id="account-enter-the-6-digit-code-to-confirm-4" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} maxLength={6} autoFocus />
               <div style={{ display: "flex", gap: 8 }}>
                 <button type="button" onClick={confirmSetup}>
                   Confirm and enable
