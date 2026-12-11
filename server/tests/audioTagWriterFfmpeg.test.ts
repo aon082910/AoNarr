@@ -11,6 +11,8 @@ import type { AudioTagInfo, CoverImage } from "../src/services/audioTagCommon.js
 // is not installed (the node image CI uses has none; the product image does).
 const hasTool = (name: string) => spawnSync(name, ["-version"]).status === 0;
 const available = hasTool("ffmpeg") && hasTool("ffprobe");
+// Not every ffmpeg build has the Vorbis encoder the Ogg files are made with (Homebrew's does not).
+const canMakeOgg = available && spawnSync("ffmpeg", ["-hide_banner", "-encoders"]).stdout.toString().includes("libvorbis");
 
 let dir: string;
 let jpeg: Buffer;
@@ -95,7 +97,7 @@ describe.skipIf(!available)("writeAudioTags through ffmpeg (real files)", () => 
   ];
 
   for (const format of formats) {
-    describe(format.label, () => {
+    describe.skipIf(format.label === "OGG" && !canMakeOgg)(format.label, () => {
       it("writes the tags, keeps the audio exactly, and a second run changes nothing", async () => {
         const file = fresh(format.name, format.make);
         const before = { sum: audioChecksum(file), duration: Number(probe(file).format.duration), streams: streamsOf(file, "audio").length, mode: 0o640 };
@@ -235,7 +237,7 @@ describe.skipIf(!available)("writeAudioTags through ffmpeg (real files)", () => 
       }
     });
 
-    it("writes the tags of an Ogg file and says the cover was left out (ffmpeg has no picture block for Ogg)", async () => {
+    it.skipIf(!canMakeOgg)("writes the tags of an Ogg file and says the cover was left out (ffmpeg has no picture block for Ogg)", async () => {
       const file = fresh("cover.ogg", sine(["-c:a", "libvorbis"]));
 
       const result = await writeAudioTags(file, INFO, { cover: { data: jpeg, mime: "image/jpeg" } });

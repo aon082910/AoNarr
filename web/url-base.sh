@@ -66,6 +66,17 @@ fsum() {
   cksum < "$1"
 }
 
+# sed with the expressions that follow, on a file in place. "sed -i" is not used: GNU and BusyBox sed take it bare
+# and BSD sed (macOS, where the tests also run) wants a suffix after it. The result goes back with cat, so the file
+# keeps its owner and mode.
+edit() {
+  file=$1
+  shift
+  sed "$@" "$file" > "$STATE/edit.tmp"
+  cat "$STATE/edit.tmp" > "$file"
+  rm -f "$STATE/edit.tmp"
+}
+
 # Back to the files as built: restore the saved originals, but only over the files this script wrote (saving the
 # current file as the original on the first start with a base, and again when it is a new build), drop
 # base-config.js and the nginx blocks a previous start of this container wrote.
@@ -81,7 +92,7 @@ for f in index.html manifest.json; do
   rm -f "$STATE/sum/$f"
 done
 rm -f "$ROOT/base-config.js"
-sed -i '/AONARR-URL-BASE-BEGIN/,/AONARR-URL-BASE-END/d' "$CONF"
+edit "$CONF" '/AONARR-URL-BASE-BEGIN/,/AONARR-URL-BASE-END/d'
 
 if [ -z "$BASE" ]; then
   rm -rf "$STATE"
@@ -151,8 +162,8 @@ cat > "$BLOCK" <<'EOF'
     location = /base-config.js { expires -1; }
     # AONARR-URL-BASE-END
 EOF
-sed -i -e "s#@BASE_RE@#$BASE_RE#g" -e "s#@BASE@#$BASE#g" "$BLOCK"
-sed -i -E -e "/$LOG_ANCHOR/r $LOG_BLOCK" -e "/$ANCHOR/r $BLOCK" "$CONF"
+edit "$BLOCK" -e "s#@BASE_RE@#$BASE_RE#g" -e "s#@BASE@#$BASE#g"
+edit "$CONF" -E -e "/$LOG_ANCHOR/r $LOG_BLOCK" -e "/$ANCHOR/r $BLOCK"
 rm -f "$BLOCK" "$LOG_BLOCK"
 
 printf 'window.__AONARR_BASE__ = "%s";\n' "$BASE" > "$ROOT/base-config.js"
@@ -173,7 +184,8 @@ trap 'rm -f "$ROOT/index.html.aonarr-tmp" "$ROOT/manifest.json.aonarr-tmp"' EXIT
 rewrite index.html \
   -e "s#(href|src)=\"/([^/\"])#\\1=\"$BASE/\\2#g" \
   -e "s#(href|src)=\"/\"#\\1=\"$BASE/\"#g" \
-  -e "s#</head>#  <script src=\"$BASE/base-config.js\"></script>\\n  </head>#"
+  -e "s#</head>#  <script src=\"$BASE/base-config.js\"></script>\\
+  </head>#"
 rewrite manifest.json \
   -e "s#(\"start_url\": )\"/\"#\\1\"$BASE/\", \"scope\": \"$BASE/\"#" \
   -e "s#(\"src\": )\"/#\\1\"$BASE/#g"
