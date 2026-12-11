@@ -2742,6 +2742,8 @@ export interface BulkSearchTarget {
   mediaItemId: number;
   episodeId?: number | null;
   subItemId?: number | null;
+  /** Keeps a show target (no episodeId) to the wanted episodes of this one season. */
+  seasonNumber?: number | null;
   /** Only a release strictly better than this quality is grabbed. A target that already has a
    * file is always held to that file's own quality, whether or not this is sent. */
   upgradeFromQuality?: string | null;
@@ -2788,7 +2790,12 @@ export function meetsCutoff(quality: string | null, cutoff: string, ranking?: Pr
  * download against an episode or sub-item, so such a grab never imports. Its monitored children
  * that are missing — or, for a type with quality tiers, below the profile's cutoff — are searched
  * one by one instead, missing ones first, the way Missing and Cutoff Unmet search them. */
-async function searchableChildrenOf(item: MediaItem, cutoff: string, ranking?: ProfileRanking): Promise<{ episodeId?: number; subItemId?: number }[]> {
+async function searchableChildrenOf(
+  item: MediaItem,
+  cutoff: string,
+  ranking?: ProfileRanking,
+  seasonNumber?: number | null
+): Promise<{ episodeId?: number; subItemId?: number }[]> {
   const tiered = usesQualityTiers(item.type);
   const wanted = (row: { has_file: number; quality: string | null }) => !Number(row.has_file) || (tiered && isBelowCutoff(row.quality, cutoff, ranking));
   const missingFirst = (a: { has_file: number }, b: { has_file: number }) => Number(a.has_file) - Number(b.has_file);
@@ -2800,6 +2807,7 @@ async function searchableChildrenOf(item: MediaItem, cutoff: string, ranking?: P
     // The item's unmonitored episodes show which of the undated ones have aired too.
     const frontier = episodes.some((ep) => !ep.air_date) ? await airedFrontierFor(item.id, today) : undefined;
     return episodes
+      .filter((ep) => seasonNumber == null || ep.season_number === seasonNumber)
       .filter((ep) => wanted(ep) && !episodeNotAired(item, ep, today, frontier))
       .sort(missingFirst)
       .map((ep) => ({ episodeId: ep.id }));
@@ -3382,7 +3390,7 @@ export async function searchAndGrabTargets(targets: BulkSearchTarget[], opts: { 
 
       const profile = await getQualityProfile(item.qualityProfileId);
       const children: { episodeId?: number; subItemId?: number }[] = [];
-      for (const child of await searchableChildrenOf(item, profile?.cutoff ?? "", rankingOf(profile))) {
+      for (const child of await searchableChildrenOf(item, profile?.cutoff ?? "", rankingOf(profile), t.seasonNumber)) {
         if (!(await isAlreadyQueued(item.id, child.episodeId ?? null, child.subItemId ?? null))) children.push(child);
       }
       const label = typeConfig.shape === "episodic" ? "episodes" : `${(typeConfig.childLabel ?? "item").toLowerCase()}s`;

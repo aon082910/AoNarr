@@ -15,6 +15,7 @@ import { useMediaTypes } from "../hooks/useMediaTypes.js";
 import { useSortableTable } from "../hooks/useSortableTable.js";
 import {
   ShareIcon,
+  AutoSearchIcon,
   SearchIcon,
   InboxIcon,
   ZapIcon,
@@ -1278,6 +1279,43 @@ export default function MediaDetail() {
     setSearching(false);
   }
 
+  // Which automatic search is running ("item", "season:2", "episode:14", "sub:9"); one at a time, each is a full search.
+  const [autoSearching, setAutoSearching] = useState<string | null>(null);
+  /** The search the scheduler would make, now: the server searches, picks and sends the release to the download client. */
+  async function autoSearch(key: string, label: string, scope: { episodeId?: number; subItemId?: number; seasonNumber?: number } = {}) {
+    setAutoSearching(key);
+    try {
+      const [result] = await api.post<{ grabbed: boolean; error?: string; childrenSearched?: number; childrenGrabbed?: number }[]>("/search/bulk", {
+        targets: [{ mediaItemId: Number(id), ...scope }],
+      });
+      if (!result.grabbed) notify.info(`Nothing grabbed for ${label}: ${result.error ?? "no release fit"}.`);
+      else if (result.childrenGrabbed === undefined) notify.success(`Grabbed a release for ${label}.`);
+      else notify.success(`Grabbed ${result.childrenGrabbed} release(s) for ${label}${result.error ? ` (${result.error})` : ""}.`);
+      load();
+    } catch (e) {
+      notify.error((e as Error).message);
+    } finally {
+      setAutoSearching(null);
+    }
+  }
+  function autoSearchButton(key: string, label: string, title: string, scope: { episodeId?: number; subItemId?: number; seasonNumber?: number }) {
+    const busy = autoSearching === key;
+    return (
+      <button
+        type="button"
+        className="icon-button"
+        disabled={autoSearching !== null}
+        onClick={() => autoSearch(key, label, scope)}
+        title={busy ? "Searching..." : title}
+        aria-label="Automatic search"
+      >
+        <span className={busy ? "spin" : undefined} style={{ display: "inline-flex" }}>
+          <AutoSearchIcon />
+        </span>
+      </button>
+    );
+  }
+
   async function grab(result: SearchResult, options: { force?: boolean; overrides?: string[] } = {}) {
     // A release the list rejected: the reasons are shown before it is sent, and the server records which were overridden.
     let overrides = options.overrides;
@@ -1665,6 +1703,9 @@ export default function MediaDetail() {
   // variable rather than typeInfo.shape directly.
   const shape = item.legacyShape ?? typeInfo?.shape;
   const childLabel = typeInfo?.childLabel ?? "Item";
+  // A channel's videos come from YouTube itself (their rows have Download, not a search).
+  const subItemsForSearch = shape === "collection" ? ((item.children as SubItem[] | undefined) ?? []) : [];
+  const allChildrenFromYoutube = item.type === "video" && subItemsForSearch.length > 0 && subItemsForSearch.every((si) => si.externalProvider === "youtube");
 
   const rootFolder = rootFolders.find((f) => f.id === item.rootFolderId);
   const qualityProfile = qualityProfiles.find((p) => p.id === item.qualityProfileId);
@@ -1700,7 +1741,21 @@ export default function MediaDetail() {
                   onClick={() => runSearch(null)}
                   disabled={searching}
                   spinning={searching && !target}
-                  title={searching && !target ? "Searching..." : "Search now"}
+                  title={searching && !target ? "Searching..." : "Search now — list the releases and pick one"}
+                />
+              )}
+              {!allChildrenFromYoutube && (
+                <ToolbarButton
+                  icon={<AutoSearchIcon />}
+                  label={autoSearching === "item" ? "Searching..." : shape === "single" ? "Automatic Search" : "Search Monitored"}
+                  onClick={() => autoSearch("item", item.title)}
+                  disabled={autoSearching !== null}
+                  spinning={autoSearching === "item"}
+                  title={
+                    shape === "single"
+                      ? "Automatic search — search the indexers and send the best release to the download client"
+                      : `Automatic search — search for every monitored ${shape === "episodic" ? "episode" : childLabel.toLowerCase()} that is missing or below the cutoff, and send the best release of each to the download client`
+                  }
                 />
               )}
               <ToolbarButton
@@ -3262,13 +3317,19 @@ export default function MediaDetail() {
                           onToggle={() => toggleSeasonMonitor(seasonNumber, !seasonAllMonitored)}
                           title={seasonAllMonitored ? "Season monitored — click to unmonitor all episodes" : "Click to monitor all episodes in this season"}
                         />
+                        {autoSearchButton(
+                          `season:${seasonNumber}`,
+                          `Season ${seasonNumber}`,
+                          "Automatic search — search for this season's monitored episodes that are missing or below the cutoff, and send the best release of each to the download client",
+                          { seasonNumber }
+                        )}
                         <button
                           type="button"
                           className="icon-button"
                           disabled={searching}
                           onClick={() => runSearch({ seasonNumber, label: `Season ${seasonNumber}` })}
-                          title="Search season"
-                          aria-label="Search season"
+                          title="Interactive search — list this season's releases and pick one"
+                          aria-label="Interactive search"
                         >
                           <SearchIcon />
                         </button>
@@ -3324,13 +3385,14 @@ export default function MediaDetail() {
                     <table className="episode-table" style={{ marginBottom: 0 }}>
                       <colgroup>
                         <col style={{ width: "8%" }} />
-                        <col style={{ width: showEpisodeFilePath ? "20%" : "39%" }} />
+                        {/* The title takes what the other columns leave, now that the actions column is as wide as its three buttons. */}
+                        <col />
                         <col style={{ width: showEpisodeFilePath ? "10%" : "12%" }} />
                         <col style={{ width: showEpisodeFilePath ? "9%" : "10%" }} />
                         <col style={{ width: showEpisodeFilePath ? "9%" : "10%" }} />
                         <col style={{ width: showEpisodeFilePath ? "13%" : "16%" }} />
                         {showEpisodeFilePath && <col style={{ width: "26%" }} />}
-                        <col style={{ width: "5%" }} />
+                        <col style={{ width: 120 }} />
                       </colgroup>
                       <thead>
                         <tr>
@@ -3369,7 +3431,14 @@ export default function MediaDetail() {
                                 {ep.filePath ?? "-"}
                               </td>
                             )}
-                            <td onClick={(e) => e.stopPropagation()}>
+                            <td style={{ whiteSpace: "nowrap" }} onClick={(e) => e.stopPropagation()}>
+                              {isAdmin &&
+                                autoSearchButton(
+                                  `episode:${ep.id}`,
+                                  `S${String(ep.seasonNumber).padStart(2, "0")}E${String(ep.episodeNumber).padStart(2, "0")}`,
+                                  "Automatic search — search for this episode and send the best release to the download client",
+                                  { episodeId: ep.id }
+                                )}
                               {isAdmin && (
                                 <button
                                   type="button"
@@ -3381,8 +3450,8 @@ export default function MediaDetail() {
                                       label: `S${String(ep.seasonNumber).padStart(2, "0")}E${String(ep.episodeNumber).padStart(2, "0")}`,
                                     })
                                   }
-                                  title="Search"
-                                  aria-label="Search"
+                                  title="Interactive search — list this episode's releases and pick one"
+                                  aria-label="Interactive search"
                                 >
                                   <SearchIcon />
                                 </button>
@@ -3480,14 +3549,17 @@ export default function MediaDetail() {
                         <DownloadIcon />
                       </button>
                     )}
+                    {isAdmin &&
+                      !(item.type === "video" && si.externalProvider === "youtube") &&
+                      autoSearchButton(`sub:${si.id}`, si.title, `Automatic search — search for this ${childLabel.toLowerCase()} and send the best release to the download client`, { subItemId: si.id })}
                     {isAdmin && !(item.type === "video" && si.externalProvider === "youtube") && (
                       <button
                         type="button"
                         className="icon-button"
                         disabled={searching}
                         onClick={() => runSearch({ subItemId: si.id, label: si.title })}
-                        title="Search"
-                        aria-label="Search"
+                        title={`Interactive search — list this ${childLabel.toLowerCase()}'s releases and pick one`}
+                        aria-label="Interactive search"
                       >
                         <SearchIcon />
                       </button>
