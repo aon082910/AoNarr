@@ -16,6 +16,7 @@ import { PencilIcon, XIcon, CheckIcon, SaveIcon, TrashIcon, FolderIcon, ChevronL
 import { PageToolbar, ToolbarButton, ToolbarSeparator } from "../components/PageToolbar.js";
 import { notify } from "../utils/notify.js";
 import { confirmDialog } from "../utils/confirmDialog.js";
+import { deleteFilesLabel } from "../utils/deleteFilesLabel.js";
 import { promptDialog } from "../utils/promptDialog.js";
 
 type SortKey = "title" | "year" | "added" | "status" | "monitored" | "quality" | "contentRating" | "releaseDate" | "path" | "sizeOnDisk";
@@ -1184,7 +1185,7 @@ export function LibraryItemGrid({
       message: `Remove ${selected.size} item(s) from AoNarr?`,
       danger: true,
       options: [
-        { key: "deleteFiles", label: "Also delete their files (moved to the Recycle Bin, not permanently gone)" },
+        { key: "deleteFiles", label: await deleteFilesLabel(true) },
         { key: "addExclusion", label: "Add to Import Exclusions (so an active import list won't just re-add them)" },
       ],
     });
