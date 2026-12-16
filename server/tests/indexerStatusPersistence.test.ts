@@ -42,9 +42,9 @@ async function statusRow(indexerId: number): Promise<any> {
   return db.prepare("SELECT * FROM indexer_status WHERE indexer_id = ?").get(indexerId);
 }
 
-/** The writes are fire and forget; give them a moment. */
-async function settled(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 20));
+/** The writes are fire and forget, so the row is read until the check passes. */
+async function eventually<T>(check: () => Promise<T>): Promise<T> {
+  return vi.waitFor(check, { timeout: 5000 });
 }
 
 describe("the failure backoff survives a restart (RB13)", () => {
@@ -53,15 +53,16 @@ describe("the failure backoff survives a restart (RB13)", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500, text: async () => "" }));
 
     await expect(searchIndexer(indexer, "q", "movie")).rejects.toThrow();
-    await settled();
 
-    const row = await statusRow(indexer.id);
-    expect(row).toMatchObject({ consecutive_failures: 1, backoff_reason: "failures" });
+    const row = await eventually(async () => {
+      const current = await statusRow(indexer.id);
+      expect(current).toMatchObject({ consecutive_failures: 1, backoff_reason: "failures" });
+      return current;
+    });
     expect(Date.parse(row.backoff_until)).toBeGreaterThan(Date.now());
 
     clearIndexerBackoff(indexer.id);
-    await settled();
-    expect(await statusRow(indexer.id)).toBeUndefined();
+    await eventually(async () => expect(await statusRow(indexer.id)).toBeUndefined());
   });
 
   it("writes the longer wait after each failure in a row", async () => {
@@ -73,9 +74,8 @@ describe("the failure backoff survives a restart (RB13)", () => {
     vi.setSystemTime(Date.now() + 6 * 60 * 1000); // past the first 5 minute wait
     await expect(searchIndexer(indexer, "q2", "movie")).rejects.toThrow();
     vi.useRealTimers();
-    await settled();
 
-    expect((await statusRow(indexer.id)).consecutive_failures).toBe(2);
+    await eventually(async () => expect((await statusRow(indexer.id))?.consecutive_failures).toBe(2));
   });
 
   it("writes a rate-limit wait too, with its reason", async () => {
@@ -83,9 +83,8 @@ describe("the failure backoff survives a restart (RB13)", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 429, text: async () => "" }));
 
     await expect(searchIndexer(indexer, "q", "movie")).rejects.toThrow("HTTP 429");
-    await settled();
 
-    expect(await statusRow(indexer.id)).toMatchObject({ backoff_reason: "rate-limit" });
+    await eventually(async () => expect(await statusRow(indexer.id)).toMatchObject({ backoff_reason: "rate-limit" }));
   });
 
   it("reads the waits back after a restart: a live wait applies, an expired one does not but its failure count stays", async () => {
@@ -104,9 +103,12 @@ describe("the failure backoff survives a restart (RB13)", () => {
     // The next failure of the indexer whose wait ended continues the ladder (3rd failure: an hour), not a restart from 5 minutes.
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500, text: async () => "" }));
     await expect(searchIndexer(over, "q", "movie")).rejects.toThrow();
-    await settled();
-    const row = await statusRow(over.id);
-    expect(row.consecutive_failures).toBe(3);
+
+    const row = await eventually(async () => {
+      const current = await statusRow(over.id);
+      expect(current?.consecutive_failures).toBe(3);
+      return current;
+    });
     expect(Date.parse(row.backoff_until) - Date.now()).toBeGreaterThan(30 * 60 * 1000);
   });
 
