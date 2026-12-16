@@ -15,7 +15,7 @@ import {
   hashPassword,
   verifyPassword,
 } from "../services/auth.js";
-import { logAuditEvent } from "../services/audit.js";
+import { logAuditEvent, logLockout } from "../services/audit.js";
 import { checkRateLimit, recordFailure, recordSuccess } from "../services/rateLimiter.js";
 import { buildOtpauthUrl, generateBase32Secret, verifyTotp } from "../services/totp.js";
 import { streamFileWithRangeSupport } from "../services/rangeStream.js";
@@ -119,13 +119,14 @@ authRouter.post(
     // Counted as a failure before the first await and cleared again on success: on Postgres the
     // lookup below is a real network round trip, so a burst of parallel guesses would otherwise all
     // pass the check above before any of them had recorded its failure.
-    recordFailure(rateLimitKey);
+    const startsLockout = recordFailure(rateLimitKey);
 
     const user = (await db.prepare("SELECT * FROM users WHERE username = ?").get(username)) as
       | { id: number; username: string; password_hash: string; role: string; totp_enabled: number }
       | undefined;
     if (!user || !verifyPassword(password, user.password_hash)) {
       logAuditEvent(user?.id ?? null, username, "login_failed");
+      if (startsLockout) logLockout(user?.id ?? null, username, "Login", clientIp(req));
       throw new HttpError(401, "Invalid username or password");
     }
     recordSuccess(rateLimitKey);
@@ -176,7 +177,7 @@ authRouter.post(
       return;
     }
     if (!user || !user.totp_secret || !verifyTotp(user.totp_secret, code)) {
-      recordFailure(rateLimitKey);
+      if (recordFailure(rateLimitKey)) logLockout(user?.id ?? null, user?.username ?? "unknown", "Login 2FA code", clientIp(req));
       throw new HttpError(401, "Invalid or expired code — log in again");
     }
     // No recordSuccess here: this bucket is per IP only, so a success clearing it would let a
