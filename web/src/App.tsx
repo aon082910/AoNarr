@@ -59,6 +59,7 @@ import {
   BellIcon,
   UserIcon,
   LogOutIcon,
+  CogIcon,
 } from "./components/NavIcons.js";
 
 // Every other page is lazy-loaded (route-based code splitting): Dashboard/Onboarding stay eager
@@ -500,19 +501,18 @@ export default function App() {
 
             {isAdmin && shownGroups.map((g) => <SidebarGroup key={g.key} label={g.label} icon={g.icon} links={g.links} />)}
 
-            <div className="sidebar-customize">
-              <button type="button" className="link-button" style={{ fontSize: "0.85rem" }} onClick={() => setCustomizingSidebar(true)}>
-                Customize sections...
-              </button>
-            </div>
-
             <div className="sidebar-footer" style={{ marginTop: "auto", display: "flex", flexDirection: "column" }}>
-              <ThemeToggle />
-              <DesignToggle />
-              <LayoutWidthToggle />
-              <NotificationsToggle />
+              <button type="button" className="link-button" onClick={() => setCustomizingSidebar(true)} title="Layout Options" aria-label="Layout Options" aria-haspopup="dialog">
+                <CogIcon />
+                <span className="nav-label">Layout Options</span>
+              </button>
+              <ThemeToggle withLabel />
+              <DesignToggle withLabel />
+              <LayoutWidthToggle withLabel />
+              <NotificationsToggle withIcon />
               <button type="button" className="link-button" onClick={logout} title="Log out" aria-label="Log out">
                 <LogOutIcon />
+                <span className="nav-label">Log out</span>
               </button>
             </div>
           </nav>
@@ -539,8 +539,8 @@ export default function App() {
           ))}
           {isAdmin && shownGroups.map((g) => <TopbarGroup key={g.key} label={g.label} icon={g.icon} links={g.links} />)}
           <div className="topbar-spacer" style={{ position: "relative" }}>
-            <button type="button" className="topbar-action icon-only" onClick={() => setCustomizingSidebar(true)} title="Layout options" aria-label="Layout options">
-              ⚙
+            <button type="button" className="topbar-action icon-only" onClick={() => setCustomizingSidebar(true)} title="Layout Options" aria-label="Layout Options" aria-haspopup="dialog">
+              <CogIcon />
             </button>
             <ThemeToggle className="topbar-action icon-only" />
             <DesignToggle className="topbar-action icon-only" />

@@ -7,7 +7,7 @@ function getStoredTheme(): "light" | "dark" {
   return localStorage.getItem(STORAGE_KEY) === "light" ? "light" : "dark";
 }
 
-export default function ThemeToggle({ className = "link-button" }: { className?: string }) {
+export default function ThemeToggle({ className = "link-button", withLabel = false }: { className?: string; withLabel?: boolean }) {
   const [theme, setTheme] = useState<"light" | "dark">(getStoredTheme());
 
   function toggle() {
@@ -23,6 +23,7 @@ export default function ThemeToggle({ className = "link-button" }: { className?:
   return (
     <button type="button" className={className} onClick={toggle} title={label} aria-label={label}>
       {theme === "light" ? <MoonIcon /> : <SunIcon />}
+      {withLabel && <span className="nav-label">{theme === "light" ? "Dark theme" : "Light theme"}</span>}
     </button>
   );
 }

@@ -3239,6 +3239,41 @@ describe("searchAndGrabTargets — upgrades and whole-item targets", () => {
     expect(adapter.addDownload).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a show target that names a season to that season's wanted episodes", async () => {
+    await insertClient();
+    getDownloadClientAdapter.mockReturnValue(urlKeyedAdapter());
+    const showId = await insertSeries();
+    await insertEpisode(showId, 1, 1);
+    const s2e1 = await insertEpisode(showId, 2, 1);
+    const s2e2 = await insertEpisode(showId, 2, 2);
+    const s2withFile = await insertEpisode(showId, 2, 3);
+    await giveFile("episodes", s2withFile, "WEBDL-1080p");
+    const s2unmonitored = await insertEpisode(showId, 2, 4);
+    await db.prepare("UPDATE episodes SET monitored = 0 WHERE id = ?").run(s2unmonitored);
+    searchAllIndexers.mockImplementation(async (_indexers: unknown, query: string) => {
+      const episode = /^Show (S02E0[12])$/.exec(query)?.[1];
+      return episode ? [fakeResult({ title: `Show.${episode}.1080p.WEB-DL-GRP`, downloadUrl: `magnet:?xt=${episode}` })] : [];
+    });
+
+    const [result] = await searchAndGrabTargets([{ mediaItemId: showId, seasonNumber: 2 }]);
+
+    expect(result).toEqual({ mediaItemId: showId, seasonNumber: 2, grabbed: true, childrenSearched: 2, childrenGrabbed: 2 });
+    // No pack is looked for: the season's other episodes are on disk or not monitored.
+    expect(searchAllIndexers.mock.calls.map((c) => c[1])).toEqual(["Show S02E01", "Show S02E02"]);
+    const rows = (await db.prepare("SELECT episode_id FROM queue WHERE media_item_id = ? ORDER BY episode_id").all(showId)) as any[];
+    expect(rows).toEqual([{ episode_id: s2e1 }, { episode_id: s2e2 }]);
+  });
+
+  it("reports a season with nothing left to search", async () => {
+    const showId = await insertSeries();
+    await insertEpisode(showId, 1, 1);
+
+    const [result] = await searchAndGrabTargets([{ mediaItemId: showId, seasonNumber: 2 }]);
+
+    expect(result).toEqual({ mediaItemId: showId, seasonNumber: 2, grabbed: false, error: "No monitored episodes to search" });
+    expect(searchAllIndexers).not.toHaveBeenCalled();
+  });
+
   it("reports a show with nothing left to search instead of searching the show as a whole", async () => {
     const showId = await insertSeries();
 

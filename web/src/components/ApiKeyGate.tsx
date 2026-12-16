@@ -5,7 +5,7 @@ import { AuthProvider } from "../context/AuthContext.js";
 import { MediaAnalysisProvider } from "../context/MediaAnalysisContext.js";
 import { BackgroundJobsProvider } from "../context/BackgroundJobsContext.js";
 
-type Mode = "admin" | "user" | "apikey";
+type Mode = "login" | "apikey";
 
 /** The login routes answer a wrong password/code with 401, which api.post() treats as an expired
  * session (clear credentials + full page reload) — that would wipe this form and never show the
@@ -24,7 +24,7 @@ async function postLogin<T>(path: string, body: unknown): Promise<T> {
 export default function ApiKeyGate({ children }: { children: ReactNode }) {
   const [hasCreds, setHasCreds] = useState(hasCredentials());
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
-  const [mode, setMode] = useState<Mode>("admin");
+  const [mode, setMode] = useState<Mode>("login");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -254,42 +254,29 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
     <div className="gate">
       <form
         className="form-panel"
-        onSubmit={mode === "admin" ? submitLogin : mode === "user" ? submitLogin : submitApiKey}
+        onSubmit={mode === "login" ? submitLogin : submitApiKey}
         style={{ margin: "80px auto", maxWidth: 400 }}
       >
         <h1 style={{ color: "var(--accent)" }}>AoNarr</h1>
 
         <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-          <button type="button" className={mode === "admin" ? "" : "secondary"} onClick={() => setMode("admin")}>
-            Admin
-          </button>
-          <button type="button" className={mode === "user" ? "" : "secondary"} onClick={() => setMode("user")}>
-            Household login
+          <button type="button" className={mode === "login" ? "" : "secondary"} onClick={() => setMode("login")}>
+            Sign in
           </button>
           <button type="button" className={mode === "apikey" ? "" : "secondary"} onClick={() => setMode("apikey")}>
             API key
           </button>
         </div>
 
-        {mode === "admin" && (
+        {mode === "login" && (
           <>
-            <p style={{ color: "var(--muted)", fontSize: "0.85rem" }}>Sign in with your admin account.</p>
+            <p style={{ color: "var(--muted)", fontSize: "0.85rem" }}>
+              Sign in with your admin account, or the household account an admin created for you in Settings → Users.
+            </p>
             <label htmlFor="apikeygate-username-6">Username</label>
             <input id="apikeygate-username-6" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
             <label htmlFor="apikeygate-password-7">Password</label>
             <input id="apikeygate-password-7" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </>
-        )}
-
-        {mode === "user" && (
-          <>
-            <p style={{ color: "var(--muted)", fontSize: "0.85rem" }}>
-              Sign in with the household account an admin created for you in Settings → Users.
-            </p>
-            <label htmlFor="apikeygate-username-8">Username</label>
-            <input id="apikeygate-username-8" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
-            <label htmlFor="apikeygate-password-9">Password</label>
-            <input id="apikeygate-password-9" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
           </>
         )}
 

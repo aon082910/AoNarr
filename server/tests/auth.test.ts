@@ -181,6 +181,70 @@ describe("auth", () => {
     });
   });
 
+  describe("a lockout is written to the audit log", () => {
+    // logAuditEvent doesn't await its insert.
+    async function lockoutRows(ip: string): Promise<{ user_id: number | null; username: string; detail: string }[]> {
+      let rows: { user_id: number | null; username: string; detail: string }[] = [];
+      for (let i = 0; i < 50 && rows.length === 0; i++) {
+        rows = (await db.prepare("SELECT user_id, username, detail FROM audit_log WHERE event_type = 'lockout' AND detail LIKE ?").all(`%${ip}%`)) as typeof rows;
+        if (rows.length === 0) await new Promise((r) => setTimeout(r, 10));
+      }
+      return rows;
+    }
+
+    it("once, naming the account and the address, when a login is locked out", async () => {
+      const ip = "203.0.113.70";
+      const userId = await insertUser("lockout-audited", "right-password");
+      const login = (password: string) => request(app).post("/api/auth/login").set("X-Real-IP", ip).send({ username: "lockout-audited", password });
+
+      for (let i = 0; i < 10; i++) expect((await login("guess")).status).toBe(401);
+      expect((await login("guess")).status).toBe(429);
+      expect((await login("guess")).status).toBe(429);
+
+      const rows = await lockoutRows(ip);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].user_id).toBe(userId);
+      expect(rows[0].username).toBe("lockout-audited");
+      expect(rows[0].detail).toContain("Login");
+    });
+
+    it("not when the tenth attempt is the right password", async () => {
+      const ip = "203.0.113.71";
+      await insertUser("lockout-averted", "right-password");
+      const login = (password: string) => request(app).post("/api/auth/login").set("X-Real-IP", ip).send({ username: "lockout-averted", password });
+
+      for (let i = 0; i < 9; i++) expect((await login("guess")).status).toBe(401);
+      expect((await login("right-password")).status).toBe(200);
+
+      await new Promise((r) => setTimeout(r, 100));
+      expect(await db.prepare("SELECT 1 AS found FROM audit_log WHERE event_type = 'lockout' AND detail LIKE ?").get(`%${ip}%`)).toBeUndefined();
+    });
+
+    it("when wrong API keys lock an address out", async () => {
+      const ip = "203.0.113.72";
+      const me = () => request(app).get("/api/auth/me").set("X-Real-IP", ip).set("X-Api-Key", "wrong-key");
+
+      for (let i = 0; i < 10; i++) expect((await me()).status).toBe(401);
+      expect((await me()).status).toBe(429);
+
+      const rows = await lockoutRows(ip);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].detail).toContain("API key or session token");
+    });
+
+    it("when wrong 2FA codes at login lock an address out", async () => {
+      const ip = "203.0.113.73";
+      const totp = () => request(app).post("/api/auth/login/totp").set("X-Real-IP", ip).send({ pendingToken: "not-a-pending-token", code: "000000" });
+
+      for (let i = 0; i < 10; i++) expect((await totp()).status).toBe(401);
+      expect((await totp()).status).toBe(429);
+
+      const rows = await lockoutRows(ip);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].detail).toContain("2FA");
+    });
+  });
+
   describe("POST /api/auth/login rate limiting", () => {
     it("keys failures per target username, so a successful login to another account doesn't clear them", async () => {
       const ip = "203.0.113.20";

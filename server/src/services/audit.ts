@@ -12,6 +12,11 @@ export function logAuditEvent(userId: number | null, username: string, eventType
     .catch((err) => log.error(`[audit] failed to record "${eventType}":`, (err as Error).message));
 }
 
+/** A lockout started (rateLimiter.ts): what was being guessed and from which address, so an admin can see it happened. */
+export function logLockout(userId: number | null, username: string, what: string, address: string): void {
+  logAuditEvent(userId, username, "lockout", `${what}, from ${address}`);
+}
+
 /** Most admin-only routes have no per-request user identity when hit with a bare API key (no
  * session token) — that request still did something worth logging, just not attributable to a
  * specific household account, so it's recorded as "admin" the same way requests.ts's approve/

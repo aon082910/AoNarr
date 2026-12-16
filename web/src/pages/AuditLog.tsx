@@ -24,6 +24,7 @@ interface AuditLogResponse {
 const EVENT_LABELS: Record<string, string> = {
   login: "Logged in",
   login_failed: "Failed login attempt",
+  lockout: "Locked out after repeated failures",
   logout: "Logged out",
   request_submitted: "Submitted request",
   request_auto_approved: "Request auto-approved",
@@ -32,6 +33,7 @@ const EVENT_LABELS: Record<string, string> = {
   user_created: "Created user",
   user_deleted: "Deleted user",
   user_password_reset: "Reset user password",
+  password_changed: "Changed own password",
   admin_account_created: "Created admin account",
   media_added: "Added media",
   media_deleted: "Deleted media",

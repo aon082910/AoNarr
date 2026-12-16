@@ -1,7 +1,16 @@
+/** A size in the unit that fits it: a 10 MB backup used to read "0.0 GB", as did everything else under 50 MB. */
 export function formatBytes(bytes: number | null): string {
   if (bytes === null) return "unknown";
-  const gb = bytes / 1e9;
-  return gb >= 1000 ? `${(gb / 1000).toFixed(1)} TB` : `${gb.toFixed(1)} GB`;
+  if (bytes < 1000) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1000;
+  let unit = 0;
+  // Compared as it will be shown, so 999.96 MB reads "1.0 GB" and not "1000.0 MB".
+  while (Number(value.toFixed(1)) >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
 }
 
 /** Renders a runtime in minutes as "2h 15m" (or just "45m" under an hour, "3h" for an exact hour) —

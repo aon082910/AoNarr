@@ -395,7 +395,10 @@ async function scanNow(options: ScanOptions): Promise<ScanSummary> {
   // Downloads the queue is tracking are imported by the queue's own pipeline (identity checks, blocklist, history): a scan that
   // moved their files would leave that import with nothing, and the release would be failed and grabbed again.
   const queued = (await db.prepare("SELECT download_path, download_id FROM queue WHERE status IN ('queued', 'downloading', 'completed')").all()) as { download_path: string | null; download_id: string | null }[];
-  const trackedPaths = queued.filter((q) => q.download_path).map((q) => path.resolve(q.download_path!));
+  // The scanned files are real paths, so a download folder reached through a link is compared by its real path too.
+  const trackedPaths = await Promise.all(
+    queued.filter((q) => q.download_path).map(async (q) => (await realOrNull(q.download_path!)) ?? path.resolve(q.download_path!))
+  );
   const knownId = downloadId !== null && queued.some((q) => q.download_id === downloadId);
   const isTracked = (file: string) => knownId || trackedPaths.some((p) => isInside(file, p));
 

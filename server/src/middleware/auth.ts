@@ -5,6 +5,7 @@ import { getSessionUser, type SessionUser } from "../services/auth.js";
 import { checkRateLimit, recordFailure } from "../services/rateLimiter.js";
 import { hostPatternProblem, matchesBypassFilter, parseBypassFilter, type FilterEntry } from "../services/networkAddress.js";
 import { log } from "../services/logger.js";
+import { logLockout } from "../services/audit.js";
 
 /** Same-length check first (timingSafeEqual throws on mismatched lengths — that's a length leak,
  * not a content one, and the expected key's length is fixed/public anyway), then a constant-time
@@ -420,7 +421,9 @@ async function authenticate(req: Request, res: Response, next: NextFunction, ope
   // Only count it as a failed *credential-guessing* attempt when credentials were actually
   // supplied — an unauthenticated client hitting the API with no header at all (e.g. a stray
   // request) shouldn't burn down the same attempt budget as a wrong API key.
-  if (providedApiKey || sessionToken || ticket) recordFailure(rateLimitKey);
+  if ((providedApiKey || sessionToken || ticket) && recordFailure(rateLimitKey)) {
+    logLockout(null, "unknown", "API key or session token", clientIp(req));
+  }
   res
     .status(401)
     .json({

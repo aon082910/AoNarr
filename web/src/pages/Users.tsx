@@ -191,7 +191,7 @@ export default function Users() {
             <label htmlFor="users-username-2">Username</label>
             <input id="users-username-2" value={username} onChange={(e) => setUsername(e.target.value)} required />
             <label htmlFor="users-password-mode-add-leave-blank-to-keep-cu-3">Password{mode !== "add" && " (leave blank to keep current)"}</label>
-            <input id="users-password-mode-add-leave-blank-to-keep-cu-3" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required={mode === "add"} />
+            <input id="users-password-mode-add-leave-blank-to-keep-cu-3" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required={mode === "add"} minLength={8} />
             <label id="users-library-access-label">Library access</label>
             <div role="group" aria-labelledby="users-library-access-label" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
               {mediaTypes.map((t) => (

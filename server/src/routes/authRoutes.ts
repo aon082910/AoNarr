@@ -15,7 +15,7 @@ import {
   hashPassword,
   verifyPassword,
 } from "../services/auth.js";
-import { logAuditEvent } from "../services/audit.js";
+import { logAuditEvent, logLockout } from "../services/audit.js";
 import { checkRateLimit, recordFailure, recordSuccess } from "../services/rateLimiter.js";
 import { buildOtpauthUrl, generateBase32Secret, verifyTotp } from "../services/totp.js";
 import { streamFileWithRangeSupport } from "../services/rangeStream.js";
@@ -119,13 +119,14 @@ authRouter.post(
     // Counted as a failure before the first await and cleared again on success: on Postgres the
     // lookup below is a real network round trip, so a burst of parallel guesses would otherwise all
     // pass the check above before any of them had recorded its failure.
-    recordFailure(rateLimitKey);
+    const startsLockout = recordFailure(rateLimitKey);
 
     const user = (await db.prepare("SELECT * FROM users WHERE username = ?").get(username)) as
       | { id: number; username: string; password_hash: string; role: string; totp_enabled: number }
       | undefined;
     if (!user || !verifyPassword(password, user.password_hash)) {
       logAuditEvent(user?.id ?? null, username, "login_failed");
+      if (startsLockout) logLockout(user?.id ?? null, username, "Login", clientIp(req));
       throw new HttpError(401, "Invalid username or password");
     }
     recordSuccess(rateLimitKey);
@@ -176,7 +177,7 @@ authRouter.post(
       return;
     }
     if (!user || !user.totp_secret || !verifyTotp(user.totp_secret, code)) {
-      recordFailure(rateLimitKey);
+      if (recordFailure(rateLimitKey)) logLockout(user?.id ?? null, user?.username ?? "unknown", "Login 2FA code", clientIp(req));
       throw new HttpError(401, "Invalid or expired code — log in again");
     }
     // No recordSuccess here: this bucket is per IP only, so a success clearing it would let a
@@ -253,9 +254,52 @@ authRouter.post(
   })
 );
 
+/** Self-service password change for the logged-in account. The current password is asked for again,
+ * and the 2FA code when the account has one, so a session token alone (a shared or leaked one, a
+ * browser left open) can't take the account over. */
+authRouter.post(
+  "/password",
+  asyncHandler(async (req, res) => {
+    if (!req.auth?.user) throw new HttpError(401, "Not authenticated");
+    const { currentPassword, newPassword, code } = req.body ?? {};
+    if (typeof currentPassword !== "string" || !currentPassword) throw new HttpError(400, "currentPassword is required");
+    if (typeof newPassword !== "string" || newPassword.length < 8) {
+      throw new HttpError(400, "New password must be at least 8 characters");
+    }
+
+    // Keyed per account, not per IP: whoever holds the session would otherwise get unlimited guesses at the password.
+    const rateLimitKey = `password:${req.auth.user.id}`;
+    const rateLimit = checkRateLimit(rateLimitKey);
+    if (!rateLimit.allowed) {
+      res.status(429).json({ error: "Too many failed attempts. Try again later.", retryAfterSeconds: rateLimit.retryAfterSeconds });
+      return;
+    }
+    // Counted before the first await and cleared on success, same as /login: parallel guesses can't all pass the check.
+    recordFailure(rateLimitKey);
+
+    const user = (await db.prepare("SELECT password_hash, totp_secret, totp_enabled FROM users WHERE id = ?").get(req.auth.user.id)) as
+      | { password_hash: string; totp_secret: string | null; totp_enabled: number }
+      | undefined;
+    // A 400, not a 401: the web client reads a 401 as an expired session and signs the user out.
+    if (!user || !verifyPassword(currentPassword, user.password_hash)) throw new HttpError(400, "Current password is incorrect");
+    if (user.totp_enabled && (!user.totp_secret || !verifyTotp(user.totp_secret, typeof code === "string" ? code : ""))) {
+      throw new HttpError(400, code ? "Invalid 2FA code" : "Enter your 2FA code to change your password");
+    }
+    recordSuccess(rateLimitKey);
+
+    await db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), req.auth.user.id);
+    // Sessions opened under the old password end here, as with an admin's reset; the one making the change stays.
+    await db
+      .prepare("DELETE FROM sessions WHERE user_id = ? AND token <> ?")
+      .run(req.auth.user.id, req.header("X-Session-Token") ?? "");
+    logAuditEvent(req.auth.user.id, req.auth.user.username, "password_changed");
+    res.status(204).send();
+  })
+);
+
 /** Self-service profile fields — display name, bio, and a free-form list of social/website links.
- * Deliberately NOT username/password here: those stay admin-managed via PATCH /api/users/:id (a
- * household account can't rename or re-key itself), same boundary the TOTP routes above already
+ * Deliberately NOT the username here: that stays admin-managed via PATCH /api/users/:id (a
+ * household account can't rename itself), same boundary the TOTP routes above already
  * draw between "manage my own account" and "manage the account." */
 authRouter.patch(
   "/me",

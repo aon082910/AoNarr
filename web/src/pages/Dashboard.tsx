@@ -362,7 +362,7 @@ export default function Dashboard() {
           {orderedItems.map((item, idx) => (
             <div key={item.key} className="toolbar" style={{ justifyContent: "space-between", marginBottom: 4 }}>
               <label style={{ display: "flex", alignItems: "center", gap: 6, margin: 0, color: hidden.has(item.key) ? "var(--muted)" : "var(--text)" }}>
-                <input type="checkbox" checked={!hidden.has(item.key)} onChange={() => toggleHidden(item.key)} />
+                <input type="checkbox" checked={!hidden.has(item.key)} onChange={() => toggleHidden(item.key)} style={{ width: "auto", flex: "none" }} />
                 {item.label}
               </label>
               <div style={{ display: "flex", gap: 4 }}>

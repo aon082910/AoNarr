@@ -788,7 +788,8 @@ describe("placeFile — a cue sheet's tracks, edge cases", () => {
 
     const placed = await placeFile({ itemId: rom, episodeId: null, subItemId: null, sourceFile: cue, quality: null });
 
-    expect(fs.readdirSync(path.dirname(placed.destPath)).some((n) => n === "EDGE GAME.BIN")).toBe(true);
+    // On a file system that ignores case (macOS) the sheet's own spelling finds the file, and it keeps that spelling.
+    expect(fs.readdirSync(path.dirname(placed.destPath)).some((n) => n.toUpperCase() === "EDGE GAME.BIN")).toBe(true);
   });
 
   it("never overwrites a file of the same name already in the destination folder", async () => {
