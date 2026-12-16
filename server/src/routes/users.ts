@@ -11,6 +11,13 @@ import { auditActor, logAuditEvent } from "../services/audit.js";
 export const usersRouter = Router();
 usersRouter.use(requireAdmin);
 
+/** The same minimum first-run setup, invite signup and the AONARR_ADMIN_PASSWORD bootstrap ask for. */
+const PASSWORD_TOO_SHORT = "Password must be at least 8 characters";
+
+function isLongEnoughPassword(password: unknown): boolean {
+  return typeof password === "string" && password.length >= 8;
+}
+
 async function getAllowedTypes(userId: number): Promise<string[]> {
   return (
     (await db.prepare("SELECT media_type FROM user_library_access WHERE user_id = ?").all(userId)) as {
@@ -32,6 +39,7 @@ usersRouter.post(
   asyncHandler(async (req, res) => {
     const b = req.body ?? {};
     if (!b.username || !b.password) throw new HttpError(400, "username and password are required");
+    if (!isLongEnoughPassword(b.password)) throw new HttpError(400, PASSWORD_TOO_SHORT);
     const allowedTypes: string[] = Array.isArray(b.allowedTypes) ? b.allowedTypes : [];
     for (const t of allowedTypes) {
       if (!isValidMediaType(t)) throw new HttpError(400, `Unknown media type "${t}"`);
@@ -81,6 +89,8 @@ usersRouter.patch(
       username = typeof b.username === "string" ? b.username.trim() : "";
       if (!username) throw new HttpError(400, "username can't be empty");
     }
+    // A blank password means "keep the current one" (the edit form sends none); anything else has to pass.
+    if (b.password && !isLongEnoughPassword(b.password)) throw new HttpError(400, PASSWORD_TOO_SHORT);
     if (b.maxContentRating !== undefined && b.maxContentRating !== null && !CONTENT_RATING_ORDER.includes(b.maxContentRating)) {
       throw new HttpError(400, `Unknown content rating "${b.maxContentRating}"`);
     }
