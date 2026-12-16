@@ -316,12 +316,19 @@ export async function runImportScript(request: ImportScriptRequest): Promise<Imp
     const text = (chunks: Buffer[]) => Buffer.concat(chunks).toString("utf-8");
     // Arguments are the two paths and nothing else; both are absolute, so neither can read as an option. Spawned here, not by
     // execFile, which does not pass `detached` on: the script needs a process group of its own to be stopped as a whole.
-    const child = spawn(scriptPath, [request.sourcePath, request.destinationPath], {
-      env: request.env,
-      windowsHide: true,
-      detached: OWN_PROCESS_GROUP,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(scriptPath, [request.sourcePath, request.destinationPath], {
+        env: request.env,
+        windowsHide: true,
+        detached: OWN_PROCESS_GROUP,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      // Some systems (macOS, for a file that is not a program) refuse here instead of through the 'error' event.
+      reject(new ImportScriptError(`the import script "${name}" ${failureText(err as NodeJS.ErrnoException, "")}`));
+      return;
+    }
     /** Ends the wait with a failure and stops the script, and everything it started, so that nothing of it can still write into the library. */
     const fail = (message: string) => {
       if (settled) return;
