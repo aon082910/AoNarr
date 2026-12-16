@@ -43,6 +43,17 @@ export function SearchIcon() {
   );
 }
 
+/** A magnifier holding a check mark: the search that takes its own pick, beside SearchIcon's list to choose from. */
+export function AutoSearchIcon() {
+  return (
+    <Icon>
+      <circle cx="11" cy="11" r="8" />
+      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+      <polyline points="7.5 11 10 13.5 14.5 9" />
+    </Icon>
+  );
+}
+
 export function FilmIcon() {
   return (
     <Icon>
