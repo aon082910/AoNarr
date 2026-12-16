@@ -5,6 +5,7 @@ import { notify } from "../utils/notify.js";
 import { PencilIcon, TrashIcon } from "../components/ActionIcons.js";
 import { GlobeIcon, PlusCircleIcon, UserIcon } from "../components/NavIcons.js";
 import DesignPicker from "../components/DesignPicker.js";
+import TotpQrCode from "../components/TotpQrCode.js";
 import type { SocialLink, User } from "../types.js";
 
 /** Self-service profile (photo, display name, bio, social links) plus two-factor setup for the
@@ -355,6 +356,7 @@ export default function Account() {
           ) : totpSetup ? (
             <>
               <p>Scan this into your authenticator app, or enter the secret manually.</p>
+              <TotpQrCode otpauthUrl={totpSetup.otpauthUrl} />
               <label htmlFor="account-secret-2">Secret</label>
               <input id="account-secret-2" value={totpSetup.secret} readOnly />
               <label htmlFor="account-otpauth-url-3">otpauth URL</label>
