@@ -185,6 +185,11 @@ body {
   border-radius: 6px;
   font-size: 0.9rem;
   height: 100%;
+  /* The label (icon + text) is a block-level flex box, so the open/closed arrow after it wrapped onto a
+     line of its own below the label; laid out as a row it stays beside the label, as in the sidebar. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .topbar-trigger:hover { color: var(--text); background: rgba(255,255,255,0.03); }
 .topbar-spacer { margin-left: auto; display: flex; align-items: center; gap: 4px; }
