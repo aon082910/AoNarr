@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearch
 import { api, downloadFile, uploadFormFile } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.js";
 import { useBackgroundJobs } from "../context/BackgroundJobsContext.js";
-import { useMediaTypes } from "../hooks/useMediaTypes.js";
+import { mediaTypesLoaded, useMediaTypes } from "../hooks/useMediaTypes.js";
 import type { CustomColumn, LibraryGroup, MediaItem, QualityProfile, RootFolder, SavedLibraryView, Tag } from "../types.js";
 import { formatBytes, formatDuration } from "../utils/format.js";
 import { formatCalendarDate, formatDate } from "../utils/dateFormat.js";
@@ -209,6 +209,15 @@ const KIND_LABEL: Record<string, string> = {
   series: "Series",
 };
 
+/** Shown for a library type in the URL that is not in the list: unknown, or not one this account may see. */
+export function LibraryNotFound() {
+  return (
+    <p className="empty">
+      Library not found. <Link to="/">Back to the dashboard</Link>
+    </p>
+  );
+}
+
 /**
  * Handles both the flat library types (no groupLevels — behaves exactly like the old single-level
  * page) and the nested ones (ROMs/Adult/Online Videos/Courses): at any level short of the deepest
@@ -301,7 +310,7 @@ export default function LibraryType() {
     setChildGroups((prev) => prev.filter((c) => c.id !== g.id));
   }
 
-  if (!typeInfo) return <p className="empty">Loading...</p>;
+  if (!typeInfo) return mediaTypesLoaded() ? <LibraryNotFound /> : <p className="empty">Loading...</p>;
 
   if (atGroupBrowseLevel) {
     return (
