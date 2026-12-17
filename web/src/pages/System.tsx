@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, downloadFile, openEventStream, uploadRaw } from "../api/client.js";
 import FolderPicker from "../components/FolderPicker.js";
 import SettingsSectionTiles from "../components/SettingsSectionTiles.js";
@@ -1615,9 +1615,7 @@ export default function System() {
                     {g.files.map((f) => (
                       <tr key={f.path}>
                         <td>
-                          <a onClick={() => navigate(`/media/${f.mediaItemId}`)} style={{ cursor: "pointer" }}>
-                            {f.label}
-                          </a>
+                          <Link to={`/media/${f.mediaItemId}`}>{f.label}</Link>
                         </td>
                         <td>{f.path}</td>
                       </tr>

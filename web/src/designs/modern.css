@@ -32,7 +32,7 @@
   /* ---------- sidebar ---------- */
   & .sidebar { width: var(--sidebar-w); padding: 14px 0 10px; background: var(--sidebar-bg, var(--panel)); }
   & .sidebar .brand { padding: 2px 20px 14px; font-size: 1.3rem; letter-spacing: -0.02em; }
-  & .sidebar a {
+  & .sidebar a, & .sidebar .nav-group-toggle {
     margin: 1px 10px;
     padding: 8px 12px;
     border-radius: var(--r-nav);
@@ -41,7 +41,10 @@
     position: relative;
     transition: background var(--t-fast), color var(--t-fast);
   }
-  & .sidebar a:hover { background: var(--hover); color: var(--text); }
+  & .sidebar a:hover, & .sidebar .nav-group-toggle:hover { background: var(--hover); color: var(--text); }
+  /* The group heading is a <button>: it needs its width and color spelled out where a link gets
+     them from being a block-level <a>, so the two keep looking the same. */
+  & .sidebar .nav-group-toggle { width: calc(100% - 20px); color: var(--muted); }
   & .sidebar a.active { background: var(--accent-dim); color: var(--text); border-right: none; }
   & .sidebar a.active::before {
     content: "";
@@ -61,7 +64,8 @@
   & .sidebar > div > div a.active::before { left: -7px; }
 
   & .sidebar--collapsed { width: 64px; }
-  & .sidebar--collapsed a { margin: 2px 8px; padding: 10px 0; }
+  & .sidebar--collapsed a, & .sidebar--collapsed .nav-group-toggle { margin: 2px 8px; padding: 10px 0; }
+  & .sidebar--collapsed .nav-group-toggle { width: calc(100% - 16px); }
   & .sidebar--collapsed a.active::before { left: -8px; }
   & .sidebar--collapsed > div > div { margin-left: 0; border-left: none; }
   & .sidebar--collapsed > div > div a { margin-left: 8px; }
@@ -208,7 +212,8 @@
   :root[data-design] button.topbar-action.icon-only { width: 44px; height: 44px; }
   :root[data-design] button.topbar-action { height: 44px; }
   :root[data-design] .toolbar-button { min-height: 48px; min-width: 56px; }
-  :root[data-design] .sidebar a { padding-top: 12px; padding-bottom: 12px; }
+  :root[data-design] .sidebar a,
+  :root[data-design] .sidebar .nav-group-toggle { padding-top: 12px; padding-bottom: 12px; }
   :root[data-design] .dropdown-menu a,
   :root[data-design] .dropdown-menu button { padding: 12px; }
 }
