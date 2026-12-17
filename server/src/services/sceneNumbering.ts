@@ -9,7 +9,7 @@ import { syncXemNames } from "./xemNames.js";
 interface XemEntry {
   scene?: { season: number; episode: number; absolute?: number };
   scene_2?: { season: number; episode: number; absolute?: number }; // xem's alternate scene numbering, when a show has one
-  tvdb?: { season: number; episode: number };
+  tvdb?: { season: number; episode: number; absolute?: number };
 }
 
 /**
@@ -62,6 +62,45 @@ export function xemAlignsWithRows(rows: EpisodeRow[], wanted: ReadonlyMap<string
   const have = new Set(rows.map((r) => `${r.season_number}:${r.episode_number}`));
   for (const key of wanted.keys()) if (!have.has(key)) return false;
   return true;
+}
+
+function sceneNumberOf(scene: NonNullable<XemEntry["scene"]>): SceneNumber {
+  const absolute = Number(scene.absolute);
+  return { season: scene.season, episode: scene.episode, ...(Number.isInteger(absolute) && absolute > 0 ? { absolute } : {}) };
+}
+
+/**
+ * TMDB lists some shows (long anime mostly) as one long season where TVDB, and so TheXEM, has several. No season
+ * and episode of the mapping fits such rows, but an episode's running (absolute) number is the same in both
+ * lists. Returns the mapping keyed by the rows' own season and episode, matched on that number, or undefined
+ * when the match would be a guess: the rows are not one season, an entry has no TVDB absolute number, or two
+ * rows or two entries share one. A row that stores no number is counted by its place in the season, as
+ * computeAbsoluteEpisodeNumber counts it. Specials have no absolute number and are left out.
+ */
+export function xemByAbsoluteNumber(
+  rows: (EpisodeRow & { absolute_episode_number?: number | null })[],
+  entries: XemEntry[]
+): Map<string, SceneNumber> | undefined {
+  const regular = rows.filter((r) => r.season_number > 0).sort((a, b) => a.episode_number - b.episode_number);
+  if (regular.length === 0 || regular.some((r) => r.season_number !== regular[0].season_number)) return undefined;
+  const rowByAbsolute = new Map<number, string>();
+  for (const [index, row] of regular.entries()) {
+    const absolute = row.absolute_episode_number != null ? Number(row.absolute_episode_number) : index + 1;
+    if (!Number.isInteger(absolute) || absolute <= 0 || rowByAbsolute.has(absolute)) return undefined;
+    rowByAbsolute.set(absolute, `${row.season_number}:${row.episode_number}`);
+  }
+  const mapped = new Map<string, SceneNumber>();
+  const seen = new Set<number>();
+  for (const entry of entries) {
+    const scene = entry.scene ?? entry.scene_2;
+    if (!scene || !entry.tvdb || entry.tvdb.season <= 0) continue;
+    const absolute = Number(entry.tvdb.absolute);
+    if (!Number.isInteger(absolute) || absolute <= 0 || seen.has(absolute)) return undefined;
+    seen.add(absolute);
+    const key = rowByAbsolute.get(absolute);
+    if (key) mapped.set(key, sceneNumberOf(scene));
+  }
+  return mapped.size > 0 ? mapped : undefined;
 }
 
 /**
@@ -137,24 +176,18 @@ export async function syncSceneNumbering(mediaItemId: number): Promise<{ updated
   // or removed entry) must not stay behind, or an old number keeps matching releases. Written
   // together, and only where a row differs, so a search never sees the show half-mapped and an
   // unchanged mapping (nearly every sync) locks nothing.
-  const wanted = new Map<string, SceneNumber>();
+  let wanted = new Map<string, SceneNumber>();
   for (const entry of body.data as XemEntry[]) {
     const scene = entry.scene ?? entry.scene_2;
-    if (scene && entry.tvdb) {
-      const absolute = Number(scene.absolute);
-      wanted.set(`${entry.tvdb.season}:${entry.tvdb.episode}`, {
-        season: scene.season,
-        episode: scene.episode,
-        ...(Number.isInteger(absolute) && absolute > 0 ? { absolute } : {}),
-      });
-    }
+    if (scene && entry.tvdb) wanted.set(`${entry.tvdb.season}:${entry.tvdb.episode}`, sceneNumberOf(scene));
   }
   const rows = (await db
-    .prepare("SELECT id, season_number, episode_number, scene_season_number, scene_episode_number, scene_absolute_number, scene_unverified, air_date FROM episodes WHERE media_item_id = ?")
+    .prepare("SELECT id, season_number, episode_number, absolute_episode_number, scene_season_number, scene_episode_number, scene_absolute_number, scene_unverified, air_date FROM episodes WHERE media_item_id = ?")
     .all(mediaItemId)) as {
     id: number;
     season_number: number;
     episode_number: number;
+    absolute_episode_number: number | null;
     scene_season_number: number | null;
     scene_episode_number: number | null;
     scene_absolute_number: number | null;
@@ -162,14 +195,22 @@ export async function syncSceneNumbering(mediaItemId: number): Promise<{ updated
     air_date: string | null;
   }[];
   // Rows that may be TMDB's are numbered like TVDB's only if the mapping fits them.
+  // Where it does not, rows that are one long season can still take it by absolute number.
+  let byAbsolute = false;
   if (externalIds.tmdb && !xemAlignsWithRows(rows, wanted)) {
-    log.info(`[sceneNumbering] "${mediaRow.title}": TheXEM's TVDB numbering does not fit this show's TMDB episode list; scene numbering left as it was`);
-    return { updated: 0 };
+    const mapped = xemByAbsoluteNumber(rows, body.data);
+    if (!mapped) {
+      log.info(`[sceneNumbering] "${mediaRow.title}": TheXEM's TVDB numbering does not fit this show's TMDB episode list; scene numbering left as it was`);
+      return { updated: 0 };
+    }
+    wanted = mapped;
+    byAbsolute = true;
   }
   // The numbers carried forward past the last mapping are a guess: the episodes keep them marked unverified, and
-  // the importer holds a download named by them for review (Sonarr's UnverifiedSceneNumbering).
+  // the importer holds a download named by them for review (Sonarr's UnverifiedSceneNumbering). None are carried
+  // for rows matched by absolute number: their one season spans several TVDB seasons, each with its own offset.
   const unverified = new Set<string>();
-  for (const [key, scene] of extrapolateSceneNumbers(rows, wanted)) {
+  for (const [key, scene] of byAbsolute ? [] : extrapolateSceneNumbers(rows, wanted)) {
     wanted.set(key, scene);
     unverified.add(key);
   }

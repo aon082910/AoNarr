@@ -366,3 +366,109 @@ describe("TheXEM numbering fits the rows it is written to (Round 12, I7) and car
     expect(await sceneNumbers(showId, 1, 3)).toEqual({ scene_season_number: 2, scene_episode_number: 3 });
   });
 });
+
+describe("a TMDB show listed as one long season takes TheXEM's numbers by absolute number", () => {
+  // TheXEM's map/all entries as Sonarr reads them (XemSceneTvdbMapping): tvdb and scene each carry season, episode and absolute.
+  const entry = (tvdb: [number, number, number], scene: [number, number, number]) => ({
+    tvdb: { season: tvdb[0], episode: tvdb[1], absolute: tvdb[2] },
+    scene: { season: scene[0], episode: scene[1], absolute: scene[2] },
+  });
+  // TVDB: season 1 of four episodes, season 2 of four. The scene splits TVDB's season 2 into its own seasons 2 and 3.
+  const mapping = [
+    entry([1, 1, 1], [1, 1, 1]),
+    entry([1, 2, 2], [1, 2, 2]),
+    entry([1, 3, 3], [1, 3, 3]),
+    entry([1, 4, 4], [1, 4, 4]),
+    entry([2, 1, 5], [2, 1, 5]),
+    entry([2, 2, 6], [2, 2, 6]),
+    entry([2, 3, 7], [3, 1, 7]),
+    entry([2, 4, 8], [3, 2, 8]),
+  ];
+
+  async function insertLongSeason(title: string, episodes: number, absoluteOf: (episode: number) => number | null = (e) => e): Promise<number> {
+    const showId = await insertSeries("series", title, { tmdb: "220542", tvdb: "431162" });
+    for (let e = 1; e <= episodes; e++) {
+      await db
+        .prepare("INSERT INTO episodes (media_item_id, season_number, episode_number, absolute_episode_number, air_date, monitored, has_file) VALUES (?, 1, ?, ?, ?, 1, 0)")
+        .run(showId, e, absoluteOf(e), `2025-01-${String(e).padStart(2, "0")}`);
+    }
+    return showId;
+  }
+
+  it("gives each row the scene numbers of the TheXEM entry with its absolute number", async () => {
+    const { syncSceneNumbering } = await import("../src/services/sceneNumbering.js");
+    const showId = await insertLongSeason("Long Season Show", 8);
+    mockXemResponse({ result: "success", data: mapping });
+
+    expect(await syncSceneNumbering(showId)).toEqual({ updated: 8 });
+    expect(await sceneNumbers(showId, 1, 1)).toEqual({ scene_season_number: 1, scene_episode_number: 1 });
+    expect(await sceneNumbers(showId, 1, 5)).toEqual({ scene_season_number: 2, scene_episode_number: 1 });
+    expect(await sceneNumbers(showId, 1, 8)).toEqual({ scene_season_number: 3, scene_episode_number: 2 });
+  });
+
+  it("searches such a row by its scene numbers and matches the release named by them", async () => {
+    const { syncSceneNumbering } = await import("../src/services/sceneNumbering.js");
+    const { episodePlanFor } = await import("../src/services/searchPlan.js");
+    const { parseReleaseTitle, releaseMatchesEpisode } = await import("../src/services/releaseParser.js");
+    const { mediaItemFromRow } = await import("../src/db/mappers.js");
+    const showId = await insertLongSeason("Long Season Search Show", 8);
+    mockXemResponse({ result: "success", data: mapping });
+    await syncSceneNumbering(showId);
+
+    const show = mediaItemFromRow(await db.prepare("SELECT * FROM media_items WHERE id = ?").get(showId));
+    const episode = (n: number) => db.prepare("SELECT * FROM episodes WHERE media_item_id = ? AND season_number = 1 AND episode_number = ?").get(showId, n);
+    const plan = await episodePlanFor(show, await episode(5));
+    expect(plan.query).toBe("Long Season Search Show S02E01");
+    const target = plan.target as any;
+    const matches = (name: string, t: any) => releaseMatchesEpisode(parseReleaseTitle(name), t.season, t.episode, t.sceneSeason, t.sceneEpisode, t.absoluteEpisode, t.sceneIndex);
+    expect(matches("Long.Season.Search.Show.S02E01.1080p.WEB.H264-GRP", target)).toBe(true);
+    expect(matches("Long.Season.Search.Show.S02E02.1080p.WEB.H264-GRP", target)).toBe(false);
+    // The release is not the first episode's, whose scene number is S01E01.
+    expect(matches("Long.Season.Search.Show.S02E01.1080p.WEB.H264-GRP", (await episodePlanFor(show, await episode(1))).target)).toBe(false);
+  });
+
+  it("counts a row that stores no absolute number by its place in the season, as the importer does", async () => {
+    const { syncSceneNumbering } = await import("../src/services/sceneNumbering.js");
+    // Rows a later Refresh added carry no stored number.
+    const showId = await insertLongSeason("Long Season Unnumbered Show", 8, (e) => (e <= 4 ? e : null));
+    mockXemResponse({ result: "success", data: mapping });
+
+    expect(await syncSceneNumbering(showId)).toEqual({ updated: 8 });
+    expect(await sceneNumbers(showId, 1, 7)).toEqual({ scene_season_number: 3, scene_episode_number: 1 });
+  });
+
+  it("carries no offset past the last entry: one season of rows spans TVDB seasons whose offsets differ", async () => {
+    const { syncSceneNumbering } = await import("../src/services/sceneNumbering.js");
+    const showId = await insertLongSeason("Long Season Newer Show", 9);
+    mockXemResponse({ result: "success", data: mapping });
+
+    expect(await syncSceneNumbering(showId)).toEqual({ updated: 8 });
+    expect(await sceneNumbers(showId, 1, 9)).toEqual({ scene_season_number: null, scene_episode_number: null });
+  });
+
+  it("is not tried when the match would be a guess", async () => {
+    const { xemByAbsoluteNumber } = await import("../src/services/sceneNumbering.js");
+    const row = (season: number, episode: number, absolute: number | null) => ({ season_number: season, episode_number: episode, absolute_episode_number: absolute });
+    const oneSeason = [1, 2, 3, 4, 5, 6, 7, 8].map((e) => row(1, e, e));
+    expect(xemByAbsoluteNumber(oneSeason, mapping)?.get("1:7")).toEqual({ season: 3, episode: 1, absolute: 7 });
+    // Specials beside the one season are left out, not counted.
+    expect(xemByAbsoluteNumber([row(0, 1, null), ...oneSeason], mapping)?.size).toBe(8);
+    // Rows in more than one season are some other split of the show.
+    expect(xemByAbsoluteNumber([...oneSeason.slice(0, 6), row(2, 1, 7), row(2, 2, 8)], mapping)).toBeUndefined();
+    // Two rows with one absolute number.
+    expect(xemByAbsoluteNumber([...oneSeason.slice(0, 7), row(1, 8, 7)], mapping)).toBeUndefined();
+    // Two entries with one TVDB absolute number, or an entry without one.
+    expect(xemByAbsoluteNumber(oneSeason, [...mapping, entry([2, 5, 8], [3, 3, 9])])).toBeUndefined();
+    expect(xemByAbsoluteNumber(oneSeason, [...mapping.slice(0, 7), { tvdb: { season: 2, episode: 4 }, scene: { season: 3, episode: 2 } }])).toBeUndefined();
+    expect(xemByAbsoluteNumber(oneSeason, mapping.map((m) => ({ ...m, tvdb: { ...m.tvdb, absolute: 0 } })))).toBeUndefined();
+  });
+
+  it("leaves the scene numbers as they were when the match would be a guess", async () => {
+    const { syncSceneNumbering } = await import("../src/services/sceneNumbering.js");
+    const showId = await insertLongSeason("Long Season Guess Show", 8);
+    mockXemResponse({ result: "success", data: mapping.map((m) => ({ tvdb: { season: m.tvdb.season, episode: m.tvdb.episode }, scene: m.scene })) });
+
+    expect(await syncSceneNumbering(showId)).toEqual({ updated: 0 });
+    expect(await sceneNumbers(showId, 1, 5)).toEqual({ scene_season_number: null, scene_episode_number: null });
+  });
+});
