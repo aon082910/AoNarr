@@ -1982,6 +1982,15 @@ export default function MediaDetail() {
               )}
             </p>
           )}
+          {/* A title no provider was matched to has no poster or overview, and nothing on the page says why. */}
+          {isAdmin && Object.keys(externalIds).length === 0 && (metadataProviders[item.type]?.length ?? 0) > 0 && (
+            <p>
+              <span style={{ color: "var(--muted)" }}>Not matched to a metadata provider yet, so it has no poster or details.</span>{" "}
+              <button type="button" className="secondary" onClick={() => setShowSearchMatch(true)}>
+                Find a match
+              </button>
+            </p>
+          )}
           {item.overview && <p>{item.overview}</p>}
           {trailerUrl && (
             <p>
