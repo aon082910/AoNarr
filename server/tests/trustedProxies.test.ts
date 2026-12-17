@@ -90,6 +90,18 @@ describe("clientIp with trusted proxies listed", () => {
     expect(isLocalRequest(home)).toBe(true);
   });
 
+  it("keeps 'disabled for local addresses' closed when a private proxy that is not listed names an outside visitor in X-Real-IP alone", () => {
+    setSetting("trustedProxies", "172.18.0.3");
+    expect(isLocalRequest(fakeRequest("192.168.1.2", { "X-Real-IP": "8.8.8.8" }))).toBe(false);
+    expect(isLocalRequest(fakeRequest("192.168.1.2", { "X-Real-IP": "192.168.1.50" }))).toBe(true);
+  });
+
+  it("keeps 'disabled for local addresses' closed when a listed proxy passes on a private X-Forwarded-For the visitor sent, and names the visitor in X-Real-IP", () => {
+    setSetting("trustedProxies", "172.18.0.3");
+    expect(isLocalRequest(fakeRequest("172.18.0.3", { "X-Real-IP": "8.8.8.8", "X-Forwarded-For": "10.0.0.5" }))).toBe(false);
+    expect(isLocalRequest(fakeRequest("172.18.0.3", { "X-Real-IP": "192.168.1.50", "X-Forwarded-For": "10.0.0.5" }))).toBe(true);
+  });
+
   it("keys the login lockout on the visitor, so two visitors behind one listed proxy do not share it", async () => {
     setSetting("trustedProxies", "192.168.1.2");
     const login = (visitor: string) =>

@@ -154,7 +154,8 @@ export function isLocalRequest(req: Request): boolean {
   return true;
 }
 
-const CLIENT_ADDRESS_HEADERS = ["CF-Connecting-IP", "True-Client-IP", "X-Client-IP", "X-Original-Forwarded-For"];
+// X-Real-IP is here for when a Trusted proxies list is set: clientIp() then reads it only from a listed peer that sent no chain.
+const CLIENT_ADDRESS_HEADERS = ["X-Real-IP", "CF-Connecting-IP", "True-Client-IP", "X-Client-IP", "X-Original-Forwarded-For"];
 
 /** Headers a reverse proxy in front adds. Seen on a request let in by "disabled for local addresses" with no chain of client addresses, they mean a proxy hid where the visitor came from. */
 const PROXY_HINT_HEADERS = ["Forwarded", "X-Forwarded-Host", "CF-Connecting-IP", "True-Client-IP", "CF-Ray", "X-Forwarded-Server"];
