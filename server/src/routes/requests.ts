@@ -71,21 +71,23 @@ function requestPosterUrl(raw: unknown): string | null {
 
 /** The library types whose titles carry an MPAA or TV rating (services/contentRatings.ts); an
  * account's content rating limit says nothing about a request for any other type. */
-const RATED_REQUEST_TYPES = new Set(["movie", "series", "anime"]);
+const RATED_REQUEST_TYPES = new Set(["movie", "ppv", "series", "anime"]);
 
-const comparableTitle = (title: unknown) => String(title).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const comparableTitle = (title: unknown) => String(title).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** The content rating of the title a request asks for, or null when the server cannot establish
  * it. A request carries no rating, and one the account sent could not be trusted anyway, so it is
  * looked up at TMDB by the id the request names. That id is the account's word too: it only counts
  * when TMDB's title for it is the requested title, or a restricted account could borrow the id of
  * a children's film. A request typed in by hand has no id, and a title search returns no ratings. */
-async function requestedContentRating(b: any): Promise<string | null> {
-  const tmdbId = JSON.parse(requestExternalIdsJson(b.externalIds) ?? "{}").tmdb;
-  if (!/^\d+$/.test(String(tmdbId ?? "")) || !getSetting("tmdbApiKey")) return null;
+async function requestedContentRating(b: any): Promise<{ rating: string; tmdbId: string; year: number | null } | null> {
+  const tmdbId = String(JSON.parse(requestExternalIdsJson(b.externalIds) ?? "{}").tmdb ?? "");
+  if (!/^\d+$/.test(tmdbId) || !getSetting("tmdbApiKey")) return null;
   try {
-    const found = await fetchByExternalId(b.type, "tmdb", String(tmdbId));
-    return comparableTitle(found.title) === comparableTitle(b.title) ? (found.contentRating ?? null) : null;
+    const found = await fetchByExternalId(b.type, "tmdb", tmdbId);
+    const title = comparableTitle(found.title);
+    if (!title || title !== comparableTitle(b.title) || !found.contentRating) return null;
+    return { rating: found.contentRating, tmdbId, year: found.year ?? null };
   } catch {
     return null;
   }
@@ -295,11 +297,17 @@ requestsRouter.post(
     // lock and the transaction below, which must not be held across a call to TMDB.
     let ratingCleared = true;
     if (contentRatingRank(user.maxContentRating) !== null && RATED_REQUEST_TYPES.has(b.type)) {
-      const rating = await requestedContentRating(b);
-      if (isRatingBlocked(rating, user.maxContentRating)) {
-        throw new HttpError(403, `"${b.title}" is rated ${rating}, above the ${user.maxContentRating} limit on your account`);
+      const rated = await requestedContentRating(b);
+      if (rated && isRatingBlocked(rated.rating, user.maxContentRating)) {
+        throw new HttpError(403, `"${b.title}" is rated ${rated.rating}, above the ${user.maxContentRating} limit on your account`);
       }
-      ratingCleared = rating !== null;
+      ratingCleared = rated !== null;
+      // What was rated is what gets added: the other ids and the year on the request are the
+      // account's word, and the library would later match the item by them to some other title.
+      if (rated) {
+        b.externalIds = { tmdb: rated.tmdbId };
+        b.year = rated.year ?? b.year;
+      }
     }
 
     // The duplicate check (across every account's requests), the pending quota and auto-approve's

@@ -127,6 +127,31 @@ describe("requests routes", () => {
       expect(await db.prepare("SELECT id FROM media_items WHERE title = 'Slasher Film'").get()).toBeUndefined();
     });
 
+    it("adds what was rated, not the other ids and year the account sent with it", async () => {
+      const { token } = await cappedUser("rating-extra-ids", ["movie"], "PG");
+      stubTmdb({ "9011": { title: "Harmless Cartoon Two", certification: "G" } });
+
+      const res = await request(app)
+        .post("/api/requests")
+        .set("X-Session-Token", token)
+        .send({ type: "movie", title: "Harmless Cartoon Two", year: 1987, externalIds: { tmdb: "9011", imdb: "tt0000666" } });
+
+      expect(res.status).toBe(201);
+      expect(res.body.status).toBe("approved");
+      const item = (await db.prepare("SELECT external_ids FROM media_items WHERE title = 'Harmless Cartoon Two'").get()) as any;
+      expect(JSON.parse(item.external_ids)).toEqual({ tmdb: "9011" });
+    });
+
+    it("does not take two titles with no letters in common as the same title", async () => {
+      const { token } = await cappedUser("rating-empty-title", ["movie"], "PG");
+      stubTmdb({ "9012": { title: "!!!", certification: "G" } });
+
+      const res = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "movie", title: "???", externalIds: { tmdb: "9012" } });
+
+      expect(res.status).toBe(201);
+      expect(res.body.status).toBe("pending");
+    });
+
     it("still auto-approves a library type that carries no such rating", async () => {
       const { token } = await cappedUser("rating-book", ["author"], "PG");
       const fetchMock = stubTmdb({});
