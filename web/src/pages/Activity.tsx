@@ -447,7 +447,8 @@ export default function Activity() {
     const query = await confirmQueueRemoval(`"${item.title}"`, 1, blocklist);
     if (query === null) return;
     try {
-      await api.del(`/activity/queue/${item.id}${query}`);
+      const result = await api.del<{ warnings?: string[] } | undefined>(`/activity/queue/${item.id}${query}`);
+      for (const warning of result?.warnings ?? []) notify.error(warning, 10000);
     } catch (e) {
       notify.error((e as Error).message);
     } finally {
@@ -497,11 +498,15 @@ export default function Activity() {
     const ids = Array.from(selected);
     const query = await confirmQueueRemoval(`${ids.length} item(s)`, ids.length, blocklist);
     if (query === null) return;
-    const results = await Promise.allSettled(ids.map((id) => api.del(`/activity/queue/${id}${query}`)));
+    const results = await Promise.allSettled(ids.map((id) => api.del<{ warnings?: string[] } | undefined>(`/activity/queue/${id}${query}`)));
     const failed = results.filter((r) => r.status === "rejected").length;
     setSelected(new Set());
     load();
     if (failed > 0) notify.error(`${failed} of ${ids.length} item(s) could not be removed.`);
+    const warnings = results.flatMap((r) => (r.status === "fulfilled" ? (r.value?.warnings ?? []) : []));
+    // One toast, not one per item: a client that is down refuses every item of the selection.
+    if (warnings.length === 1) notify.error(warnings[0], 10000);
+    else if (warnings.length > 1) notify.error(`${warnings.length} item(s) were removed from the queue, but not from their download client, where they may still be running. Remove them there by hand.`, 10000);
   }
 
   async function bulkRetryImport() {
