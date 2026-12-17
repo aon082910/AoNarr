@@ -7,6 +7,7 @@ import { PageToolbar } from "../components/PageToolbar.js";
 import type { DuplicateGroup, DuplicateGroupItem } from "../types.js";
 import { notify } from "../utils/notify.js";
 import { confirmDialog } from "../utils/confirmDialog.js";
+import { recycleBinEnabled } from "../utils/recycleBin.js";
 import { formatDate } from "../utils/dateFormat.js";
 
 // Same provider labels AddMedia.tsx's own PROVIDER_LABELS uses — matchedProviders here is the raw
@@ -112,12 +113,17 @@ export default function Duplicates() {
       return;
     }
     const loserIds = g.items.filter((i) => i.id !== keeperId).map((i) => i.id);
+    const binOn = deleteFiles ? await recycleBinEnabled() : true;
+    if (binOn === null) return;
+    const notKept = !deleteFiles
+      ? " Any file(s) not kept are left on disk, untracked."
+      : binOn
+        ? " Any file(s) not kept will be moved to the Recycle Bin."
+        : " Any file(s) not kept will be permanently deleted, because the Recycle Bin is off.";
     if (
       !(await confirmDialog({
         title: "Merge duplicates",
-        message: `Merge ${loserIds.length} duplicate(s) of "${g.title}" into the selected item?${
-          deleteFiles ? " Any file(s) not kept will be moved to the Recycle Bin." : " Any file(s) not kept are left on disk, untracked."
-        }`,
+        message: `Merge ${loserIds.length} duplicate(s) of "${g.title}" into the selected item?${notKept}`,
       }))
     ) {
       return;

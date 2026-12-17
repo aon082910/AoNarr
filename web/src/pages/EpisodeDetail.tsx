@@ -13,6 +13,7 @@ import { ArrowLeftIcon, ArrowUpIcon, FolderIcon, TrashIcon } from "../components
 import { PageToolbar, ToolbarButton, ToolbarSeparator } from "../components/PageToolbar.js";
 import { notify } from "../utils/notify.js";
 import { confirmDialog } from "../utils/confirmDialog.js";
+import { recycleBinEnabled } from "../utils/recycleBin.js";
 
 interface EpisodeDetailResponse {
   id: number;
@@ -145,9 +146,13 @@ export default function EpisodeDetail() {
   /** Recycles the episode's file (one episode, or every one a multi-episode file covers) and leaves it missing. */
   async function deleteFile() {
     if (!episode) return;
+    const binOn = await recycleBinEnabled();
+    if (binOn === null) return;
     const confirmed = await confirmDialog({
       title: "Delete file",
-      message: "Move this episode's file to the recycle bin? The episode stays in the library as missing.",
+      message: binOn
+        ? "Move this episode's file to the Recycle Bin? The episode stays in the library as missing."
+        : "Permanently delete this episode's file? The Recycle Bin is off, so it cannot be restored. The episode stays in the library as missing.",
       danger: true,
       options: [{ key: "unmonitor", label: "Also stop monitoring it, so it is not searched for again" }],
     });
@@ -155,7 +160,7 @@ export default function EpisodeDetail() {
     try {
       await api.del(`/media/${mediaId}/episodes/${episodeId}/file${confirmed.values.unmonitor ? "?unmonitor=1" : ""}`);
       patchEpisode(episode.id, (prev) => ({ ...prev, hasFile: 0, filePath: null, quality: null, ...(confirmed.values.unmonitor ? { monitored: 0 } : {}) }));
-      notify.success("File moved to the recycle bin.");
+      notify.success(binOn ? "File moved to the Recycle Bin." : "File permanently deleted.");
     } catch (e) {
       notify.error((e as Error).message);
     }
@@ -334,7 +339,7 @@ export default function EpisodeDetail() {
                     danger
                     title="Mark as missing — removed the file yourself? This resets AoNarr's record so it searches for it again."
                   />
-                  <ToolbarButton icon={<TrashIcon />} label="Delete File" onClick={deleteFile} danger title="Move this episode's file to the recycle bin" />
+                  <ToolbarButton icon={<TrashIcon />} label="Delete File" onClick={deleteFile} danger title="Delete this episode's file" />
                 </>
               )}
               <ToolbarSeparator />
