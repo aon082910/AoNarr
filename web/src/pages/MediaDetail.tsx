@@ -49,6 +49,7 @@ import { displayableImageUrl } from "../utils/artwork.js";
 import { useContentRatings } from "../hooks/useContentRatings.js";
 import { notify } from "../utils/notify.js";
 import { confirmDialog } from "../utils/confirmDialog.js";
+import { recycleBinEnabled } from "../utils/recycleBin.js";
 import { promptDialog } from "../utils/promptDialog.js";
 
 /** Maps a recognized external-id provider key to a link builder — unrecognized providers still
@@ -781,16 +782,20 @@ export default function MediaDetail() {
   /** Recycles the file of a single-file item (a movie) and leaves it missing; the episode page does the same for an episode. */
   async function deleteItemFile() {
     if (!item) return;
+    const binOn = await recycleBinEnabled();
+    if (binOn === null) return;
     const confirmed = await confirmDialog({
       title: "Delete file",
-      message: `Move the file of "${item.title}" to the recycle bin? It stays in the library as missing.`,
+      message: binOn
+        ? `Move the file of "${item.title}" to the Recycle Bin? It stays in the library as missing.`
+        : `Permanently delete the file of "${item.title}"? The Recycle Bin is off, so it cannot be restored. It stays in the library as missing.`,
       danger: true,
       options: [{ key: "unmonitor", label: "Also stop monitoring it, so it is not searched for again" }],
     });
     if (!confirmed) return;
     try {
       await api.del(`/media/${item.id}/file${confirmed.values.unmonitor ? "?unmonitor=1" : ""}`);
-      notify.success("File moved to the recycle bin.");
+      notify.success(binOn ? "File moved to the Recycle Bin." : "File permanently deleted.");
       load();
     } catch (e) {
       notify.error((e as Error).message);
@@ -1802,7 +1807,7 @@ export default function MediaDetail() {
                 <ToolbarButton icon={<AlertTriangleIcon />} label="Check Corrupt" onClick={checkCorrupt} title="Check for corruption" />
               )}
               {shape === "single" && !!item.hasFile && (
-                <ToolbarButton icon={<TrashIcon />} label="Delete File" onClick={deleteItemFile} danger title="Move the file to the recycle bin; the title stays as missing" />
+                <ToolbarButton icon={<TrashIcon />} label="Delete File" onClick={deleteItemFile} danger title="Delete the file; the title stays as missing" />
               )}
               <ToolbarSeparator />
               <ToolbarButton icon={<PencilIcon />} label="Edit" onClick={openEditMetadata} title="Edit metadata" />

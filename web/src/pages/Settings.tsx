@@ -39,6 +39,7 @@ import TotpQrCode from "../components/TotpQrCode.js";
 import { isOffByDefault, profileLadder, qualityNote } from "../utils/qualityOrder.js";
 import { notify } from "../utils/notify.js";
 import { confirmDialog } from "../utils/confirmDialog.js";
+import { recycleBinEnabled } from "../utils/recycleBin.js";
 
 interface FormatScore extends CustomFormat {
   score: number;
@@ -1631,6 +1632,8 @@ export default function Settings() {
     } else if (impact && impact.itemCount > 0 && (impact.otherFolders?.length ?? 0) > 1) {
       notify.info("Tip: Move all files to another root folder (above) moves the titles first.", 6000);
     }
+    const binOn = await recycleBinEnabled();
+    if (binOn === null) return;
     const confirmed = await confirmDialog({
       title: "Delete root folder",
       message:
@@ -1643,7 +1646,12 @@ export default function Settings() {
           key: "deleteMedia",
           label: "Also remove every media item in this folder from the library (otherwise they stay, just untied from any folder)",
         },
-        { key: "deleteFiles", label: "Also delete their files from disk, moved to Recycle Bin (only applies with the option above)" },
+        {
+          key: "deleteFiles",
+          label: binOn
+            ? "Also delete their files from disk, moved to Recycle Bin (only applies with the option above)"
+            : "Also delete their files from disk, permanently because the Recycle Bin is off (only applies with the option above)",
+        },
       ],
     });
     if (!confirmed) return;
