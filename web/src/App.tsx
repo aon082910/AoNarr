@@ -20,6 +20,7 @@ import DropdownMenu from "./components/DropdownMenu.js";
 import { useMediaTypes } from "./hooks/useMediaTypes.js";
 import { useHiddenNavLinks } from "./hooks/useHiddenNavLinks.js";
 import { useCustomizableLayout } from "./hooks/useCustomizableLayout.js";
+import { useMediaQuery } from "./hooks/useMediaQuery.js";
 import {
   HomeIcon,
   SearchIcon,
@@ -327,7 +328,7 @@ export default function App() {
       adminGroupDefs.map((g) => ({ key: g.key, label: g.label }))
     );
   const groupByKey = new Map(adminGroupDefs.map((g) => [g.key, g]));
-  const isMobile = typeof window !== "undefined" && window.matchMedia("(max-width: 768px)").matches;
+  const isMobile = useMediaQuery("(max-width: 768px)");
 
   const shownGroups = visibleGroups
     .map((g) => ({ ...g, icon: groupByKey.get(g.key)?.icon, links: shown(groupByKey.get(g.key)?.links ?? []) }))
