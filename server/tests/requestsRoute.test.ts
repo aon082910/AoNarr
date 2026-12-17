@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
 import { setupTestDb } from "./helpers/testDb.js";
@@ -22,6 +22,24 @@ async function householdUser(username: string, allowedTypes: string[], autoAppro
   return { userId, token: (await createSession(userId)).token };
 }
 
+/** Stands in for TMDB: one title per id, with the US certification it would answer (none when null). */
+function stubTmdb(titles: Record<string, { title: string; certification: string | null }>) {
+  const fetchMock = vi.fn(async (input: string | URL) => {
+    const url = new URL(String(input));
+    const match = url.pathname.match(/^\/3\/(movie|tv)\/(\d+)(\/release_dates|\/content_ratings)?$/);
+    const found = match ? titles[match[2]] : undefined;
+    if (!match || !found) return { ok: false, status: 404, json: async () => ({}) };
+    const [, kind, id, sub] = match;
+    let body: unknown;
+    if (sub === "/release_dates") body = { results: found.certification ? [{ iso_3166_1: "US", release_dates: [{ type: 3, release_date: "2020-01-01", certification: found.certification }] }] : [] };
+    else if (sub === "/content_ratings") body = { results: found.certification ? [{ iso_3166_1: "US", rating: found.certification }] : [] };
+    else body = kind === "movie" ? { id: Number(id), title: found.title, release_date: "2020-01-01" } : { id: Number(id), name: found.title, first_air_date: "2020-01-01" };
+    return { ok: true, status: 200, json: async () => body };
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
 async function insertRequest(userId: number, title: string, status: "pending" | "approved" | "rejected"): Promise<number> {
   return Number(
     (await db.prepare("INSERT INTO requests (user_id, type, title, status) VALUES (?, 'movie', ?, ?)").run(userId, title, status)).lastInsertRowid
@@ -31,6 +49,130 @@ async function insertRequest(userId: number, title: string, status: "pending" | 
 describe("requests routes", () => {
   beforeAll(async () => {
     ({ app, db, apiKey } = await setupTestDb());
+  });
+
+  describe("POST /api/requests — the account's content rating limit", () => {
+    let setSetting: (typeof import("../src/services/settingsStore.js"))["setSetting"];
+
+    beforeAll(async () => {
+      ({ setSetting } = await import("../src/services/settingsStore.js"));
+      setSetting("tmdbApiKey", "test-key");
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    async function cappedUser(username: string, allowedTypes: string[], maxContentRating: string, autoApprove = true) {
+      const user = await householdUser(username, allowedTypes, autoApprove);
+      await db.prepare("UPDATE users SET max_content_rating = ? WHERE id = ?").run(maxContentRating, user.userId);
+      return user;
+    }
+
+    it("403s a title rated above the limit, without recording or adding it", async () => {
+      const { token } = await cappedUser("rating-blocked", ["movie"], "PG");
+      stubTmdb({ "9001": { title: "Rated R Movie", certification: "R" } });
+
+      const res = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "movie", title: "Rated R Movie", externalIds: { tmdb: "9001" } });
+
+      expect(res.status).toBe(403);
+      expect(res.body.error).toContain("rated R");
+      expect(await db.prepare("SELECT id FROM requests WHERE title = 'Rated R Movie'").get()).toBeUndefined();
+      expect(await db.prepare("SELECT id FROM media_items WHERE title = 'Rated R Movie'").get()).toBeUndefined();
+    });
+
+    it("403s it for an account without auto-approve too", async () => {
+      const { token } = await cappedUser("rating-blocked-manual", ["series"], "TV-PG", false);
+      stubTmdb({ "9002": { title: "Mature Show", certification: "TV-MA" } });
+
+      const res = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "series", title: "Mature Show", externalIds: { tmdb: "9002" } });
+
+      expect(res.status).toBe(403);
+      expect(await db.prepare("SELECT id FROM requests WHERE title = 'Mature Show'").get()).toBeUndefined();
+    });
+
+    it("auto-approves a title rated within the limit", async () => {
+      const { token } = await cappedUser("rating-allowed", ["movie"], "PG");
+      stubTmdb({ "9003": { title: "Family Movie", certification: "PG" } });
+
+      const res = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "movie", title: "Family Movie", externalIds: { tmdb: "9003" } });
+
+      expect(res.status).toBe(201);
+      expect(res.body.status).toBe("approved");
+    });
+
+    it("leaves a request pending when the rating can't be established: no id, no certification, or no answer", async () => {
+      const { token } = await cappedUser("rating-unknown", ["movie"], "PG");
+      stubTmdb({ "9004": { title: "Unrated Movie", certification: null } });
+
+      const typed = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "movie", title: "Typed In Movie" });
+      const unrated = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "movie", title: "Unrated Movie", externalIds: { tmdb: "9004" } });
+      const unanswered = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "movie", title: "Unanswered Movie", externalIds: { tmdb: "9999" } });
+
+      for (const res of [typed, unrated, unanswered]) {
+        expect(res.status).toBe(201);
+        expect(res.body.status).toBe("pending");
+      }
+      expect(await db.prepare("SELECT id FROM media_items WHERE title IN ('Typed In Movie', 'Unrated Movie', 'Unanswered Movie')").get()).toBeUndefined();
+    });
+
+    it("doesn't take the rating of an id that belongs to another title", async () => {
+      const { token } = await cappedUser("rating-borrowed-id", ["movie"], "PG");
+      stubTmdb({ "9005": { title: "Harmless Cartoon", certification: "G" } });
+
+      const res = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "movie", title: "Slasher Film", externalIds: { tmdb: "9005" } });
+
+      expect(res.status).toBe(201);
+      expect(res.body.status).toBe("pending");
+      expect(await db.prepare("SELECT id FROM media_items WHERE title = 'Slasher Film'").get()).toBeUndefined();
+    });
+
+    it("adds what was rated, not the other ids and year the account sent with it", async () => {
+      const { token } = await cappedUser("rating-extra-ids", ["movie"], "PG");
+      stubTmdb({ "9011": { title: "Harmless Cartoon Two", certification: "G" } });
+
+      const res = await request(app)
+        .post("/api/requests")
+        .set("X-Session-Token", token)
+        .send({ type: "movie", title: "Harmless Cartoon Two", year: 1987, externalIds: { tmdb: "9011", imdb: "tt0000666" } });
+
+      expect(res.status).toBe(201);
+      expect(res.body.status).toBe("approved");
+      const item = (await db.prepare("SELECT external_ids FROM media_items WHERE title = 'Harmless Cartoon Two'").get()) as any;
+      expect(JSON.parse(item.external_ids)).toEqual({ tmdb: "9011" });
+    });
+
+    it("does not take two titles with no letters in common as the same title", async () => {
+      const { token } = await cappedUser("rating-empty-title", ["movie"], "PG");
+      stubTmdb({ "9012": { title: "!!!", certification: "G" } });
+
+      const res = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "movie", title: "???", externalIds: { tmdb: "9012" } });
+
+      expect(res.status).toBe(201);
+      expect(res.body.status).toBe("pending");
+    });
+
+    it("still auto-approves a library type that carries no such rating", async () => {
+      const { token } = await cappedUser("rating-book", ["author"], "PG");
+      const fetchMock = stubTmdb({});
+
+      const res = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "author", title: "Rating Limit Author" });
+
+      expect(res.status).toBe(201);
+      expect(res.body.status).toBe("approved");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("looks nothing up for an account with no limit", async () => {
+      const { token } = await householdUser("rating-no-limit", ["movie"], true);
+      const fetchMock = stubTmdb({ "9006": { title: "Any Movie", certification: "R" } });
+
+      const res = await request(app).post("/api/requests").set("X-Session-Token", token).send({ type: "movie", title: "Any Movie", externalIds: { tmdb: "9006" } });
+
+      expect(res.status).toBe(201);
+      expect(res.body.status).toBe("approved");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 
   describe("POST /api/requests", () => {
