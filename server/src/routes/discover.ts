@@ -41,16 +41,17 @@ discoverRouter.get(
       // its "In library" badge and link reveal an item that user can't open.
       const maxContentRating = req.auth?.user?.maxContentRating ?? null;
       const tmdbIndex = await getTmdbLibraryIndex();
-      const idByExternalId = new Map<string, number>();
+      const ownedByExternalId = new Map<string, { mediaItemId: number; hasFile: boolean }>();
       for (const [key, entry] of tmdbIndex) {
         if (maxContentRating && isRatingBlocked(entry.contentRating, maxContentRating)) continue;
-        idByExternalId.set(key, entry.mediaItemId);
+        ownedByExternalId.set(key, entry);
       }
 
       const annotate = (type: "movie" | "series", results: typeof movies) =>
         results.map((r) => {
-          const mediaItemId = idByExternalId.get(`${type}:${r.externalIds.tmdb}`) ?? null;
-          return { ...r, type, inLibrary: mediaItemId !== null, mediaItemId };
+          const owned = ownedByExternalId.get(`${type}:${r.externalIds.tmdb}`);
+          // hasFile tells a title that was only added (an unreleased film, say) from one that can be watched.
+          return { ...r, type, inLibrary: !!owned, mediaItemId: owned?.mediaItemId ?? null, hasFile: owned?.hasFile ?? false };
         });
 
       res.json({ movies: annotate("movie", movies), series: annotate("series", series) });

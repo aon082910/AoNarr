@@ -50,8 +50,40 @@ describe("GET /api/discover", () => {
     pgMovieId = await insertMovie("Family Trending Movie", JSON.stringify({ tmdb: "200" }), "PG");
     // A legacy row with unparseable external_ids must not take the whole page down.
     await insertMovie("Broken Ids Movie", "{not json", null);
-    fetchTrendingMovies.mockResolvedValue([trending("100", "Restricted Trending Movie"), trending("200", "Family Trending Movie"), trending("300", "Not Owned")]);
-    fetchTrendingSeries.mockResolvedValue([]);
+    const downloadedId = await insertMovie("Downloaded Trending Movie", JSON.stringify({ tmdb: "400" }), null);
+    await db.prepare("UPDATE media_items SET has_file = 1 WHERE id = ?").run(downloadedId);
+    const insertSeries = async (title: string, tmdb: string) =>
+      Number(
+        (
+          await db
+            .prepare(`INSERT INTO media_items (type, title, sort_title, monitored, has_file, status, external_ids) VALUES ('series', ?, ?, 1, 0, 'missing', ?)`)
+            .run(title, title.toLowerCase(), JSON.stringify({ tmdb }))
+        ).lastInsertRowid
+      );
+    const partSeriesId = await insertSeries("Partly Downloaded Show", "500");
+    await insertSeries("Nothing Downloaded Show", "600");
+    await db.prepare("INSERT INTO episodes (media_item_id, season_number, episode_number, title, has_file) VALUES (?, 1, 1, 'One', 1)").run(partSeriesId);
+    await db.prepare("INSERT INTO episodes (media_item_id, season_number, episode_number, title, has_file) VALUES (?, 1, 2, 'Two', 0)").run(partSeriesId);
+    fetchTrendingMovies.mockResolvedValue([
+      trending("100", "Restricted Trending Movie"),
+      trending("200", "Family Trending Movie"),
+      trending("300", "Not Owned"),
+      trending("400", "Downloaded Trending Movie"),
+    ]);
+    fetchTrendingSeries.mockResolvedValue([trending("500", "Partly Downloaded Show"), trending("600", "Nothing Downloaded Show")]);
+  });
+
+  it("says whether an owned title has anything downloaded yet", async () => {
+    const res = await request(app).get("/api/discover").set("X-Api-Key", apiKey);
+
+    expect(res.status).toBe(200);
+    const movies = Object.fromEntries(res.body.movies.map((m: any) => [m.externalIds.tmdb, m]));
+    const series = Object.fromEntries(res.body.series.map((m: any) => [m.externalIds.tmdb, m]));
+    expect(movies["400"]).toMatchObject({ inLibrary: true, hasFile: true });
+    expect(movies["200"]).toMatchObject({ inLibrary: true, hasFile: false });
+    expect(movies["300"]).toMatchObject({ inLibrary: false, hasFile: false });
+    expect(series["500"]).toMatchObject({ inLibrary: true, hasFile: true });
+    expect(series["600"]).toMatchObject({ inLibrary: true, hasFile: false });
   });
 
   it("marks every owned title as in the library for an admin, despite a malformed external_ids row", async () => {
