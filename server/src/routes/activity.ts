@@ -4,7 +4,7 @@ import { db } from "../db/index.js";
 import { nowExpr } from "../db/asyncDb.js";
 import { downloadClientFromRow, mediaItemFromRow, queueItemFromRow } from "../db/mappers.js";
 import { asyncHandler, HttpError } from "../middleware/errorHandler.js";
-import { getDownloadClientAdapter, removeQueueItemDownload, withQueueImportLock } from "../services/downloadClient.js";
+import { getDownloadClientAdapter, removeQueueItemDownloadOrThrow, withQueueImportLock } from "../services/downloadClient.js";
 import { importQueueItem, listDownloadedFileCandidates, previewQueueManualImport, withImportStrategy } from "../services/importer.js";
 import { importModeOf } from "./import.js";
 import { isJobRunning, listJobs } from "../services/jobRegistry.js";
@@ -21,6 +21,7 @@ import { ageMinutesOf } from "../services/releaseDecision.js";
 import { manualGrab } from "./search.js";
 import { getSetting } from "../services/settingsStore.js";
 import { wakeLeaf, wakeSeason } from "../services/searchBackoff.js";
+import { log } from "../services/logger.js";
 import { queueHistoryFields } from "../services/queueHistory.js";
 import { getRssDecision, listRssDecisions, updateRssDecision } from "../services/rssDecisions.js";
 import { judgeMappedRelease } from "../services/rssSync.js";
@@ -437,7 +438,9 @@ const POLLER_BUSY_MESSAGE = "The queue poller is handling this download — try 
  * queue and blocklisting separately by hand across two pages. Like Radarr/Sonarr, the download is
  * also removed from its client unless `?removeFromClient=0`: left there, it would keep downloading
  * and seeding with nothing left to import or clean it up. Refused (409) while the row is being
- * imported, since the client would delete the files the import is still copying.
+ * imported, since the client would delete the files the import is still copying. When the client
+ * refuses or cannot be reached the row still goes, and the answer is 200 with `warnings` instead of
+ * 204: the download is still running there and nothing tracks it any more.
  */
 activityRouter.delete(
   "/queue/:id",
@@ -449,6 +452,7 @@ activityRouter.delete(
     if (pollerMayOwnQueueRow(queueRow)) throw new HttpError(409, POLLER_BUSY_MESSAGE);
 
     let rowChanged = false;
+    let clientWarning: string | null = null;
     // A discography's albums, read while the row is there to be read: deleting the row deletes the list.
     const discographyTargets = await queueTargetIds(Number(queueRow.id));
     const ran = await withQueueImportLock(Number(queueRow.id), async () => {
@@ -487,19 +491,6 @@ activityRouter.delete(
           else await wakeLeaf("media_items", Number(queueRow.media_item_id));
         }
       }
-      await db.prepare("INSERT INTO history (media_item_id, event_type, data, episode_id, sub_item_id, season_number) VALUES (?, 'removed', ?, ?, ?, ?)").run(
-        queueRow.media_item_id,
-        JSON.stringify({
-          ...queueHistoryFields(queueItemFromRow(queueRow)),
-          reason: req.query.blocklist === "1" ? "Removed from the queue and blocklisted by an admin" : "Removed from the queue by an admin",
-          blocklisted: req.query.blocklist === "1",
-          removedFromClient: req.query.removeFromClient !== "0",
-        }),
-        queueRow.episode_id ?? null,
-        queueRow.sub_item_id ?? null,
-        queueRow.season_number ?? null
-      );
-
       if (req.query.removeFromClient !== "0" && queueRow.download_client_id && queueRow.download_id) {
         // Another row can point at the same download (one season pack grabbed for two targets); it
         // still needs that data.
@@ -510,12 +501,37 @@ activityRouter.delete(
         // links into this very download (the same pack re-added for another target), so only the
         // torrent/job itself goes.
         const deleteData = getSetting("importStrategy") !== "symlink";
-        if (Number(sharing.c) === 0) await removeQueueItemDownload(queueItemFromRow(queueRow), deleteData);
+        if (Number(sharing.c) === 0) {
+          try {
+            await removeQueueItemDownloadOrThrow(queueItemFromRow(queueRow), deleteData);
+          } catch (err) {
+            log.warn(`[activity] "${queueRow.title}" left the queue but not its download client:`, (err as Error).message);
+            clientWarning = `"${queueRow.title}" was removed from the queue, but not from its download client, where it may still be running (${(err as Error).message}). Remove it there by hand.`;
+          }
+        }
       }
+
+      // Written after the client was asked, so it only says the download left the client when it did.
+      await db.prepare("INSERT INTO history (media_item_id, event_type, data, episode_id, sub_item_id, season_number) VALUES (?, 'removed', ?, ?, ?, ?)").run(
+        queueRow.media_item_id,
+        JSON.stringify({
+          ...queueHistoryFields(queueItemFromRow(queueRow)),
+          reason: req.query.blocklist === "1" ? "Removed from the queue and blocklisted by an admin" : "Removed from the queue by an admin",
+          blocklisted: req.query.blocklist === "1",
+          removedFromClient: req.query.removeFromClient !== "0" && !clientWarning,
+        }),
+        queueRow.episode_id ?? null,
+        queueRow.sub_item_id ?? null,
+        queueRow.season_number ?? null
+      );
     });
     if (!ran) throw new HttpError(409, "This download is being imported — try again once that finishes");
     if (rowChanged) throw new HttpError(409, "This download changed while it was being removed — refresh and try again");
     notifyQueueChanged();
+    if (clientWarning) {
+      res.json({ deleted: true, warnings: [clientWarning] });
+      return;
+    }
     res.status(204).send();
   })
 );
