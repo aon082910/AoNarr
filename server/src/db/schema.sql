@@ -668,6 +668,23 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TEXT NOT NULL
 );
 
+-- Passkeys (WebAuthn credentials): an extra way to sign in to an account, next to its password. credential_id and
+-- public_key are base64url text. origin and rp_id are the address the passkey was added at: a sign-in with it is only
+-- accepted from that same address. counter is the authenticator's signature counter (32 bits unsigned, hence BIGINT).
+CREATE TABLE IF NOT EXISTS passkeys (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  credential_id TEXT NOT NULL UNIQUE,
+  public_key TEXT NOT NULL,
+  counter BIGINT NOT NULL DEFAULT 0,
+  transports TEXT, -- JSON array of transport names
+  name TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  rp_id TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_used_at TEXT
+);
+
 -- A one-time, token-gated signup link an admin pre-configures (allowed libraries, content rating,
 -- role) and shares — the recipient picks their own username/password at /invite/:token instead of
 -- the admin typing it in for them (Wizarr's core idea, scoped to AoNarr's own household accounts
