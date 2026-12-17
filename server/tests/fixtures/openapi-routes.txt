@@ -1,6 +1,7 @@
 DELETE /api/activity/pending/{id}  [admin]
 DELETE /api/activity/queue/{id}  [admin]
 DELETE /api/ai-providers/{id}  [admin]
+DELETE /api/auth/passkeys/{id}
 DELETE /api/auto-tag-rules/{id}  [admin]
 DELETE /api/blocklist  [admin]
 DELETE /api/blocklist/{id}  [admin]
@@ -58,6 +59,7 @@ GET /api/ai-providers  [admin]
 GET /api/audit-log  [admin]
 GET /api/auth/me
 GET /api/auth/me/avatar/{userId}
+GET /api/auth/passkeys
 GET /api/auth/setup-status  [open]
 GET /api/auto-tag-rules  [admin]
 GET /api/auto-tag-rules/meta  [admin]
@@ -219,6 +221,7 @@ GET /api/wanted/cutoff-unmet  [admin]
 GET /api/wanted/missing  [admin]
 PATCH /api/ai-providers/{id}  [admin]
 PATCH /api/auth/me
+PATCH /api/auth/passkeys/{id}
 PATCH /api/collections/{id}  [admin]
 PATCH /api/custom-columns/{id}  [admin]
 PATCH /api/custom-formats/{id}  [admin]
@@ -259,6 +262,10 @@ POST /api/auth/login  [open]
 POST /api/auth/login/totp  [open]
 POST /api/auth/logout
 POST /api/auth/me/avatar
+POST /api/auth/passkeys/login  [open]
+POST /api/auth/passkeys/login/options  [open]
+POST /api/auth/passkeys/register
+POST /api/auth/passkeys/register/options
 POST /api/auth/password
 POST /api/auth/setup  [open]
 POST /api/auth/stream-ticket

@@ -18,7 +18,24 @@ import {
 import { logAuditEvent, logLockout } from "../services/audit.js";
 import { checkRateLimit, recordFailure, recordSuccess } from "../services/rateLimiter.js";
 import { buildOtpauthUrl, generateBase32Secret, verifyTotp } from "../services/totp.js";
+import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
+import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { streamFileWithRangeSupport } from "../services/rangeStream.js";
+import { nowExpr } from "../db/asyncDb.js";
+import {
+  cleanPasskeyName,
+  consumePasskeyCeremony,
+  createPasskeyCeremony,
+  listPasskeys,
+  MAX_PASSKEY_NAME_LENGTH,
+  MAX_PASSKEYS_PER_USER,
+  PASSKEY_RP_NAME,
+  passkeySiteOf,
+  toPasskeySummary,
+  transportsFromText,
+  transportsToText,
+  type PasskeyRow,
+} from "../services/passkeys.js";
 
 export const authRouter = Router();
 
@@ -294,6 +311,241 @@ authRouter.post(
       .run(req.auth.user.id, req.header("X-Session-Token") ?? "");
     logAuditEvent(req.auth.user.id, req.auth.user.username, "password_changed");
     res.status(204).send();
+  })
+);
+
+/** A row id as it appears in a path; anything else would be an error from Postgres instead of "not found". */
+const PASSKEY_ID = /^\d{1,9}$/;
+const PASSKEY_NAME_PROBLEM = `Give the passkey a name of up to ${MAX_PASSKEY_NAME_LENGTH} characters`;
+
+/** The logged-in account's passkeys: name and dates only, never the credential itself. */
+authRouter.get(
+  "/passkeys",
+  asyncHandler(async (req, res) => {
+    if (!req.auth?.user) throw new HttpError(401, "Not authenticated");
+    res.json((await listPasskeys(req.auth.user.id)).map(toPasskeySummary));
+  })
+);
+
+/** First step of adding a passkey to the logged-in account. The current password is asked for again, and the 2FA code
+ * when the account has one, as for a password change: a session token alone (a shared or leaked one, a browser left
+ * open) must not be enough to add a way of signing in that outlives it. */
+authRouter.post(
+  "/passkeys/register/options",
+  asyncHandler(async (req, res) => {
+    if (!req.auth?.user) throw new HttpError(401, "Not authenticated");
+    const { currentPassword, code } = req.body ?? {};
+    const name = cleanPasskeyName(req.body?.name);
+    if (!name) throw new HttpError(400, PASSKEY_NAME_PROBLEM);
+    if (typeof currentPassword !== "string" || !currentPassword) throw new HttpError(400, "currentPassword is required");
+    const located = passkeySiteOf(req);
+    if ("problem" in located) throw new HttpError(400, located.problem);
+
+    // The same per-account bucket as POST /password: both guess at the same password, so they share one budget.
+    const rateLimitKey = `password:${req.auth.user.id}`;
+    const rateLimit = checkRateLimit(rateLimitKey);
+    if (!rateLimit.allowed) {
+      res.status(429).json({ error: "Too many failed attempts. Try again later.", retryAfterSeconds: rateLimit.retryAfterSeconds });
+      return;
+    }
+    // Counted before the first await and cleared on success, same as /login: parallel guesses can't all pass the check.
+    const startsLockout = recordFailure(rateLimitKey);
+
+    const user = (await db.prepare("SELECT password_hash, totp_secret, totp_enabled FROM users WHERE id = ?").get(req.auth.user.id)) as
+      | { password_hash: string; totp_secret: string | null; totp_enabled: number }
+      | undefined;
+    const passwordOk = !!user && verifyPassword(currentPassword, user.password_hash);
+    const codeOk = !!user && (!user.totp_enabled || (!!user.totp_secret && verifyTotp(user.totp_secret, typeof code === "string" ? code : "")));
+    if (!passwordOk || !codeOk) {
+      if (startsLockout) logLockout(req.auth.user.id, req.auth.user.username, "Password to add a passkey", clientIp(req));
+      // A 400, not a 401: the web client reads a 401 as an expired session and signs the user out.
+      if (!passwordOk) throw new HttpError(400, "Current password is incorrect");
+      throw new HttpError(400, code ? "Invalid 2FA code" : "Enter your 2FA code to add a passkey");
+    }
+    recordSuccess(rateLimitKey);
+
+    const existing = await listPasskeys(req.auth.user.id);
+    if (existing.length >= MAX_PASSKEYS_PER_USER) throw new HttpError(400, `An account can have up to ${MAX_PASSKEYS_PER_USER} passkeys. Remove one first.`);
+
+    const options = await generateRegistrationOptions({
+      rpName: PASSKEY_RP_NAME,
+      rpID: located.site.rpId,
+      userName: req.auth.user.username,
+      userDisplayName: req.auth.user.displayName ?? req.auth.user.username,
+      // The user handle the authenticator stores and hands back at sign-in: the account's id, nothing personal.
+      userID: isoBase64URL.toBuffer(isoBase64URL.fromUTF8String(String(req.auth.user.id))),
+      attestationType: "none",
+      excludeCredentials: existing.map((row) => ({ id: row.credential_id, transports: transportsFromText(row.transports) })),
+      // Sign-in asks for no username, so the authenticator has to keep the account with the key ("discoverable"),
+      // and it has to check who is holding it (PIN, fingerprint, face): that is what makes a passkey two factors.
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+    });
+    const token = createPasskeyCeremony({ kind: "registration", challenge: options.challenge, site: located.site, userId: req.auth.user.id, name });
+    res.json({ token, options });
+  })
+);
+
+/** Second step: the browser's answer to the options above. The token names the challenge it has to carry. */
+authRouter.post(
+  "/passkeys/register",
+  asyncHandler(async (req, res) => {
+    if (!req.auth?.user) throw new HttpError(401, "Not authenticated");
+    const { token, response } = req.body ?? {};
+    const ceremony = consumePasskeyCeremony(token, "registration");
+    if (!ceremony || ceremony.userId !== req.auth.user.id) throw new HttpError(400, "This passkey request has expired. Start again.");
+
+    let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>;
+    try {
+      verification = await verifyRegistrationResponse({
+        response,
+        expectedChallenge: ceremony.challenge,
+        expectedOrigin: ceremony.site.origin,
+        expectedRPID: ceremony.site.rpId,
+        requireUserVerification: true,
+      });
+    } catch {
+      // The library's reason names internals (and can quote the challenge); the user only needs to know it failed.
+      throw new HttpError(400, "The passkey could not be verified");
+    }
+    if (!verification.verified || !verification.registrationInfo.userVerified) throw new HttpError(400, "The passkey could not be verified");
+
+    const { credential } = verification.registrationInfo;
+    if (await db.prepare("SELECT id FROM passkeys WHERE credential_id = ?").get(credential.id)) {
+      throw new HttpError(409, "This passkey is already added to an account");
+    }
+    const result = await db
+      .prepare("INSERT INTO passkeys (user_id, credential_id, public_key, counter, transports, name, origin, rp_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(
+        req.auth.user.id,
+        credential.id,
+        isoBase64URL.fromBuffer(credential.publicKey),
+        credential.counter,
+        transportsToText(credential.transports),
+        ceremony.name,
+        ceremony.site.origin,
+        ceremony.site.rpId
+      );
+    logAuditEvent(req.auth.user.id, req.auth.user.username, "passkey_added", ceremony.name);
+    const row = (await db.prepare("SELECT * FROM passkeys WHERE id = ?").get(Number(result.lastInsertRowid))) as PasskeyRow;
+    res.status(201).json(toPasskeySummary(row));
+  })
+);
+
+authRouter.patch(
+  "/passkeys/:id",
+  asyncHandler(async (req, res) => {
+    if (!req.auth?.user) throw new HttpError(401, "Not authenticated");
+    const name = cleanPasskeyName(req.body?.name);
+    if (!name) throw new HttpError(400, PASSKEY_NAME_PROBLEM);
+    if (!PASSKEY_ID.test(req.params.id)) throw new HttpError(404, "Passkey not found");
+    // Looked up by owner as well as id: someone else's passkey is "not found", the same as one that does not exist.
+    const result = await db.prepare("UPDATE passkeys SET name = ? WHERE id = ? AND user_id = ?").run(name, req.params.id, req.auth.user.id);
+    if (result.changes === 0) throw new HttpError(404, "Passkey not found");
+    res.status(204).send();
+  })
+);
+
+/** Removing a passkey takes away a way of signing in and leaves the password (and 2FA) as they were, so being signed in is enough. */
+authRouter.delete(
+  "/passkeys/:id",
+  asyncHandler(async (req, res) => {
+    if (!req.auth?.user) throw new HttpError(401, "Not authenticated");
+    const row = PASSKEY_ID.test(req.params.id)
+      ? ((await db.prepare("SELECT name FROM passkeys WHERE id = ? AND user_id = ?").get(req.params.id, req.auth.user.id)) as { name: string } | undefined)
+      : undefined;
+    if (!row) throw new HttpError(404, "Passkey not found");
+    await db.prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ?").run(req.params.id, req.auth.user.id);
+    logAuditEvent(req.auth.user.id, req.auth.user.username, "passkey_removed", row.name);
+    res.status(204).send();
+  })
+);
+
+/** Public — first step of signing in with a passkey. No username is asked for: the authenticator offers the passkeys it
+ * holds for this address, and the one picked names the account. */
+authRouter.post(
+  "/passkeys/login/options",
+  asyncHandler(async (req, res) => {
+    const located = passkeySiteOf(req);
+    if ("problem" in located) throw new HttpError(400, located.problem);
+    const options = await generateAuthenticationOptions({ rpID: located.site.rpId, userVerification: "required" });
+    res.json({ token: createPasskeyCeremony({ kind: "authentication", challenge: options.challenge }), options });
+  })
+);
+
+/** Public — second step: the signed answer. A passkey that checked who is holding it is two factors by itself (the
+ * device, and its PIN or biometric), so an account with 2FA is not asked for its code as well. */
+authRouter.post(
+  "/passkeys/login",
+  asyncHandler(async (req, res) => {
+    const { token, response } = req.body ?? {};
+    if (typeof token !== "string" || !token || typeof response?.id !== "string") throw new HttpError(400, "token and response are required");
+
+    // A signature can't be guessed, so this lockout only keeps one address from hammering the check. It is counted after
+    // the answer was checked and never cleared by a success: the bucket is per address, and one account's sign-in
+    // must not wipe the failures of attempts at another.
+    const rateLimitKey = `passkey:${clientIp(req)}`;
+    const rateLimit = checkRateLimit(rateLimitKey);
+    if (!rateLimit.allowed) {
+      res.status(429).json({ error: "Too many failed attempts. Try again later.", retryAfterSeconds: rateLimit.retryAfterSeconds });
+      return;
+    }
+
+    const ceremony = consumePasskeyCeremony(token, "authentication");
+    const passkey = ceremony
+      ? ((await db.prepare("SELECT * FROM passkeys WHERE credential_id = ?").get(response.id)) as PasskeyRow | undefined)
+      : undefined;
+    const user = passkey
+      ? ((await db.prepare("SELECT id, username, role FROM users WHERE id = ?").get(passkey.user_id)) as
+          | { id: number; username: string; role: string }
+          | undefined)
+      : undefined;
+
+    let newCounter: number | null = null;
+    if (ceremony && passkey && user) {
+      try {
+        // Checked against the address the passkey was added at, not against anything this request says about itself.
+        const verification = await verifyAuthenticationResponse({
+          response,
+          expectedChallenge: ceremony.challenge,
+          expectedOrigin: passkey.origin,
+          expectedRPID: passkey.rp_id,
+          credential: {
+            id: passkey.credential_id,
+            publicKey: isoBase64URL.toBuffer(passkey.public_key),
+            counter: Number(passkey.counter),
+            transports: transportsFromText(passkey.transports),
+          },
+          requireUserVerification: true,
+        });
+        const handle = response.response?.userHandle;
+        const handleOk = handle === undefined || handle === null || handle === isoBase64URL.fromUTF8String(String(user.id));
+        if (verification.verified && verification.authenticationInfo.userVerified && handleOk) newCounter = verification.authenticationInfo.newCounter;
+      } catch {
+        // A wrong challenge, origin, RP ID or signature, a missing user-verification flag, a counter that went backwards
+        // (a copied authenticator): all the same refusal below.
+      }
+    }
+    if (!passkey || !user || newCounter === null) {
+      logAuditEvent(user?.id ?? null, user?.username ?? "unknown", "login_failed", "Passkey");
+      if (recordFailure(rateLimitKey)) logLockout(user?.id ?? null, user?.username ?? "unknown", "Passkey sign-in", clientIp(req));
+      // One answer for every reason, so it does not tell a stranger whether a passkey exists.
+      throw new HttpError(401, "Passkey sign-in failed. Try again, or sign in with your password.");
+    }
+
+    await db.prepare(`UPDATE passkeys SET counter = ?, last_used_at = ${nowExpr(db)} WHERE id = ?`).run(newCounter, passkey.id);
+    logAuditEvent(user.id, user.username, "login", `Passkey: ${passkey.name}`);
+    const allowedTypes = (
+      (await db.prepare("SELECT media_type FROM user_library_access WHERE user_id = ?").all(user.id)) as {
+        media_type: string;
+      }[]
+    ).map((r) => r.media_type);
+
+    const session = await createSession(user.id, req.header("User-Agent"));
+    res.json({
+      token: session.token,
+      expiresAt: session.expiresAt,
+      user: { id: user.id, username: user.username, role: user.role, allowedTypes },
+    });
   })
 );
 
