@@ -67,7 +67,7 @@
 :root[data-design="terminal"] {
   & h1::before { content: "> "; color: var(--accent-text); }
   & h2::before { content: "# "; color: var(--muted); }
-  & .sidebar a { font-size: 0.88rem; }
+  & .sidebar a, & .sidebar .nav-group-toggle { font-size: 0.88rem; }
   & .card { box-shadow: none; }
   & .card:hover { transform: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   & .card .meta .title { font-size: 0.85rem; }
