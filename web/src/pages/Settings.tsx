@@ -707,7 +707,15 @@ export default function Settings() {
   }
 
   async function removeDelayProfile(id: number) {
-    await api.del(`/delay-profiles/${id}`);
+    const tagId = delayProfiles.find((d) => d.id === id)?.tagId;
+    const which = tagId == null ? "the default delay profile" : `the delay profile for the tag "${tags.find((t) => t.id === tagId)?.name ?? "unknown tag"}"`;
+    if (!(await confirmDialog({ title: "Delete delay profile", message: `Delete ${which}?`, danger: true }))) return;
+    try {
+      await api.del(`/delay-profiles/${id}`);
+    } catch (err) {
+      notify.error((err as Error).message);
+      return;
+    }
     load();
   }
 
@@ -724,7 +732,14 @@ export default function Settings() {
   }
 
   async function removeReleaseProfile(id: number) {
-    await api.del(`/release-profiles/${id}`);
+    const name = releaseProfiles.find((rp) => rp.id === id)?.name ?? "";
+    if (!(await confirmDialog({ title: "Delete release profile", message: `Delete the release profile "${name}"?`, danger: true }))) return;
+    try {
+      await api.del(`/release-profiles/${id}`);
+    } catch (err) {
+      notify.error((err as Error).message);
+      return;
+    }
     load();
   }
 
@@ -763,7 +778,14 @@ export default function Settings() {
   }
 
   async function removeQuality(id: number) {
-    await api.del(`/qualities/${id}`);
+    const name = qualities.find((q) => q.id === id)?.name ?? "";
+    if (!(await confirmDialog({ title: "Delete quality", message: `Delete the quality "${name}"?`, danger: true }))) return;
+    try {
+      await api.del(`/qualities/${id}`);
+    } catch (err) {
+      notify.error((err as Error).message);
+      return;
+    }
     load();
   }
 
@@ -1215,7 +1237,14 @@ export default function Settings() {
   }
 
   async function removeExclusion(id: number) {
-    await api.del(`/import-exclusions/${id}`);
+    const title = exclusions.find((x) => x.id === id)?.title ?? "";
+    if (!(await confirmDialog({ title: "Remove import exclusion", message: `Remove the import exclusion for "${title}"?`, danger: true }))) return;
+    try {
+      await api.del(`/import-exclusions/${id}`);
+    } catch (err) {
+      notify.error((err as Error).message);
+      return;
+    }
     load();
   }
 
@@ -1773,7 +1802,14 @@ export default function Settings() {
   }
 
   async function removeProvider(id: number) {
-    await api.del(`/subtitles/providers/${id}`);
+    const name = providers.find((p) => p.id === id)?.name ?? "";
+    if (!(await confirmDialog({ title: "Delete subtitle provider", message: `Delete the subtitle provider "${name}"?`, danger: true }))) return;
+    try {
+      await api.del(`/subtitles/providers/${id}`);
+    } catch (err) {
+      notify.error((err as Error).message);
+      return;
+    }
     load();
   }
 
