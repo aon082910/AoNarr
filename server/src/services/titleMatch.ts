@@ -16,6 +16,9 @@ export function normalizeForMatch(s: string): string {
   // compatibility decomposition turned "™" into "tm" and "½" into "1 2", so "Tetris™" stopped
   // matching "Tetris" and a new file in a "Ranma" folder stopped matching "Ranma ½".
   return s
+    // A title filed under its main word ("Mummy, The") is the title with the article first: libraries sorted
+    // by hand are named this way, and no provider lists a title like that.
+    .replace(/^(.+),\s+(the|an?)\s*$/i, "$2 $1")
     .normalize("NFD")
     .replace(/([\p{Script=Latin}\p{Script=Greek}])[̀-ͯ]+/gu, "$1")
     .normalize("NFC")
