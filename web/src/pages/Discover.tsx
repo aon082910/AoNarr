@@ -16,6 +16,7 @@ interface DiscoverItem {
   externalIds: Record<string, string>;
   type: "movie" | "series";
   inLibrary: boolean;
+  hasFile: boolean;
   mediaItemId: number | null;
   backdropUrl?: string | null;
   rating?: number | null;
@@ -162,7 +163,11 @@ export default function Discover() {
                 <div className="meta">
                   <div className="title">{item.title}</div>
                   <div className="sub">{item.year ?? ""}</div>
-                  {item.inLibrary ? (
+                  {item.inLibrary && !item.hasFile ? (
+                    <span className="badge" style={{ marginTop: 6, display: "inline-block" }} title="In your library, with nothing downloaded yet">
+                      Missing
+                    </span>
+                  ) : item.inLibrary ? (
                     <span className="badge ok" style={{ marginTop: 6, display: "inline-block" }}>
                       In library
                     </span>

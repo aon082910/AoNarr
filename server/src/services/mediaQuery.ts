@@ -373,6 +373,8 @@ export interface TmdbLibraryEntry {
   mediaItemId: number;
   type: string;
   contentRating: string | null;
+  /** Whether anything of it is on disk: the movie's file, or at least one episode of the series. */
+  hasFile: boolean;
 }
 
 /** routes/discover.ts and routes/people.ts both cross-reference an external result set against
@@ -386,18 +388,25 @@ let tmdbIndexCache: { at: number; index: Map<string, TmdbLibraryEntry> } | null 
 let tmdbIndexInFlight: Promise<Map<string, TmdbLibraryEntry>> | null = null;
 
 async function buildTmdbLibraryIndexUncached(): Promise<Map<string, TmdbLibraryEntry>> {
-  const rows = (await db.prepare("SELECT id, type, external_ids, content_rating FROM media_items WHERE type IN ('movie','series')").all()) as {
+  const rows = (await db
+    .prepare(
+      `SELECT m.id, m.type, m.external_ids, m.content_rating,
+              CASE WHEN m.has_file = 1 OR EXISTS (SELECT 1 FROM episodes e WHERE e.media_item_id = m.id AND e.has_file = 1) THEN 1 ELSE 0 END AS has_any_file
+       FROM media_items m WHERE m.type IN ('movie','series')`
+    )
+    .all()) as {
     id: number;
     type: string;
     external_ids: string | null;
     content_rating: string | null;
+    has_any_file: number;
   }[];
   const index = new Map<string, TmdbLibraryEntry>();
   for (const r of rows) {
     if (!r.external_ids) continue;
     try {
       const ids = JSON.parse(r.external_ids);
-      if (ids?.tmdb) index.set(`${r.type}:${ids.tmdb}`, { mediaItemId: r.id, type: r.type, contentRating: r.content_rating });
+      if (ids?.tmdb) index.set(`${r.type}:${ids.tmdb}`, { mediaItemId: r.id, type: r.type, contentRating: r.content_rating, hasFile: Number(r.has_any_file) === 1 });
     } catch {
       // malformed external_ids on an old row — skip it rather than fail the whole lookup
     }
