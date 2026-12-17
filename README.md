@@ -46,12 +46,29 @@ The `docker-compose.yml` in this repo runs the same thing as two containers (ser
 
 ## Optional settings
 
-- `URL_BASE` serves AoNarr under a sub-path like `/aonarr` behind a reverse proxy.
-- `AONARR_CORS_ALLOWED_ORIGINS` lets another site's page (a dashboard widget, say) call the API.
-- `AONARR_BIND_ADDRESS` limits which network interface the API listens on.
+Environment variables for the container. None is required.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PUID`, `PGID` | `99`, `100` | The user and group AoNarr runs as, and so who owns the files it writes |
+| `URL_BASE` | none | Serves AoNarr under a sub-path such as `/aonarr` behind a reverse proxy |
+| `AONARR_CORS_ALLOWED_ORIGINS` | none | Comma-separated origins of other sites whose pages may call the API (a dashboard widget, say) |
+| `AONARR_BIND_ADDRESS` | every interface | The address the API listens on |
+| `AONARR_DATABASE_DRIVER` | `sqlite` | `postgres` to use PostgreSQL; see `DATABASE_MIGRATION.md` |
+| `AONARR_DATABASE_URL` | none | The PostgreSQL connection string, required with the `postgres` driver |
+| `AONARR_SEARCH_INTERVAL_MINUTES` | `30` | How often missing items are searched for |
+| `AONARR_AUTO_SEARCH_MAX_PER_CYCLE` | `500` | The most items one of those searches covers; `0` for no limit |
+| `AONARR_RSS_SYNC_INTERVAL_MINUTES` | `15` | How often each indexer's newest releases are read; `0` turns it off |
+| `AONARR_QUEUE_POLL_SECONDS` | `20` | How often download clients are asked for progress |
+| `AONARR_INDEXER_REQUEST_SPACING_MS` | `1000` | The pause between two requests to the same indexer |
+| `AONARR_SEARCH_ON_ADD` | on | `0` stops the search that follows adding a title |
+| `AONARR_SCAN_ON_ADD` | on | `0` stops the disk scan that follows adding a title |
+| `AONARR_ALLOW_MULTIPLE_INSTANCES` | off | `1` lets a second AoNarr start on the same `/config`, which normally refuses |
+
+A server run outside the container also reads `PORT` (default `8989`), `AONARR_CONFIG_DIR` and `AONARR_DOWNLOADS_DIR`; see `CONTRIBUTING.md`.
 
 ## Help and development
 
-Questions or bugs: [open an issue](https://github.com/aon082910/AoNarr/issues). The full change history is in `CHANGELOG.md`. To hack on it you'll need Node.js 20; run `npm install && npm run dev` in `server/` and `web/`.
+Questions or bugs: [open an issue](https://github.com/aon082910/AoNarr/issues). The full change history is in `CHANGELOG.md`. To work on the code, see `CONTRIBUTING.md`.
 
 See `LICENSE` for the license.
