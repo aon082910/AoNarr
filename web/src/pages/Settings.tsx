@@ -1651,7 +1651,8 @@ export default function Settings() {
     // The server refuses a folder that still has titles unless told how: with the titles removed, or left without a folder.
     const qs = deleteMedia ? `?deleteMedia=1${deleteFiles ? "&deleteFiles=1" : ""}` : impact && impact.itemCount > 0 ? "?force=1" : "";
     try {
-      await api.del(`/root-folders/${id}${qs}`);
+      const result = await api.del<{ warnings?: string[] } | undefined>(`/root-folders/${id}${qs}`);
+      for (const warning of result?.warnings ?? []) notify.error(warning, 10000);
     } catch (err) {
       notify.error((err as Error).message);
       return;

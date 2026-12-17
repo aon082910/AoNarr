@@ -6,7 +6,7 @@ import { HttpError } from "../middleware/errorHandler.js";
 import { log } from "./logger.js";
 import { effectiveShape, getMediaTypeConfig, MEDIA_TYPES } from "./mediaTypes.js";
 import { namingTemplateOfType } from "./naming.js";
-import { recycleFile } from "./recycleBin.js";
+import { isRecycleBinEnabled, recycleFile } from "./recycleBin.js";
 import { getSetting } from "./settingsStore.js";
 import { isExcludedFile, isExcludedFolder, scanFilterFor } from "./scanExclusions.js";
 import { offlineStorageFor } from "./deletedFileCheck.js";
@@ -25,7 +25,8 @@ export function setFolderWalkTimeoutForTests(ms: number | null): void {
  * What a delete leaves on disk, after Sonarr's and Radarr's MediaFileDeletionService: deleting a title with its
  * files takes its own folder and everything in it (poster, NFO, subtitles, extras, and media nobody tracks: a folder
  * left with such a file in it is a title the next library scan adds back), but never a folder another title's file
- * lives in. Deleting one file recycles that file and leaves the row as a missing one.
+ * lives in or keeps as its own, and untracked media only from a folder named after the title. Deleting one file
+ * recycles that file and leaves the row as a missing one.
  */
 
 async function rootPaths(): Promise<string[]> {
@@ -135,6 +136,27 @@ async function findMediaFile(dir: string, mediaType: string, depth = 0): Promise
   return null;
 }
 
+/** Artwork, NFOs, subtitles and the like: a title's own leftovers, which a permanent delete may take. */
+const DISPOSABLE_EXTENSIONS = new Set([".nfo", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tbn", ".srt", ".sub", ".idx", ".ass", ".ssa", ".vtt", ".txt", ".xml", ".json", ".db", ".ini", ".url"]);
+
+/** Whether every file under `dir` is disposable. */
+async function onlyDisposableFiles(dir: string, depth = 0): Promise<boolean> {
+  if (depth > 8) return false;
+  let entries: fs.Dirent[];
+  try {
+    entries = await readdirAsync(dir, walkTimeoutMs);
+  } catch (err) {
+    if (err instanceof StorageTimeoutError) throw err;
+    return false;
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      if (!(await onlyDisposableFiles(path.join(dir, entry.name), depth + 1))) return false;
+    } else if (!DISPOSABLE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) return false;
+  }
+  return true;
+}
+
 async function hasAnyFile(dir: string, depth = 0): Promise<boolean> {
   if (depth > 8) return true;
   let entries: fs.Dirent[];
@@ -157,42 +179,65 @@ export interface FolderCleanup {
   unresponsive: string[];
 }
 
-/** Letters and digits only, so "Chicago P.D" and "Catfish- The TV Show" still read as their titles. */
+/** Letters and digits only, so "Chicago P D" and "Catfish- The TV Show" still read as their titles. */
 function plainName(name: string): string {
   return name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
+/** Whether a folder's name is the title, or the title and its year, with or without a provider id tag such as {tvdb-123}. */
+function isNamedAfter(folderName: string, row: { title: string; year?: number | string | null }): boolean {
+  const title = plainName(row.title);
+  if (!title) return false;
+  const accepted = row.year ? [title, title + String(row.year)] : [title];
+  const untagged = folderName.replace(/[\[{][^\]}]*[\]}]/g, "");
+  return accepted.includes(plainName(folderName)) || accepted.includes(plainName(untagged));
+}
+
+/** Another title whose stored folder is `folder` or lies inside it, whether or not it has files yet. Asked after the deleted title's row is gone. */
+async function otherTitleKeeping(folder: string): Promise<string | null> {
+  const rows = (await db
+    .prepare("SELECT m.title AS title, m.library_folder AS stored, r.path AS root FROM media_items m JOIN root_folders r ON r.id = m.root_folder_id WHERE m.library_folder IS NOT NULL")
+    .all()) as { title: string; stored: string; root: string }[];
+  for (const row of rows) {
+    const segments = folderSegmentsOf(row.stored);
+    if (!segments) continue;
+    const kept = path.join(path.resolve(row.root), ...segments);
+    if (kept === folder || kept.startsWith(folder + path.sep)) return row.title;
+  }
+  return null;
+}
+
 /**
- * After a title's files were recycled and its row is gone: the title's OWN folder goes too, with everything left in it
- * (artwork, NFO, subtitles, extras, and media no row tracks). The own folder is the stored `library_folder`, else the
- * one the naming template gives the files' paths (never a root folder). That second one is a guess: a film lying loose
- * in a category folder gives the category folder, so a guessed folder that holds untracked media goes only when it is
- * named after the title. Setting `removeFolderOnDelete` = "0" turns this off.
+ * After a title's files were recycled and its row is gone: the title's OWN folder goes too, with what is left in it
+ * (artwork, NFO, subtitles, extras). The own folder is the stored `library_folder`, else the one the naming template
+ * gives the files' paths (never a root folder). Either can be a shared folder (a film lying loose in a category
+ * folder, a template such as `Kids/{title}`), so media no row tracks goes with it only from a folder named after the
+ * title. With the recycle bin off the folder would be deleted outright, so it goes only when nothing but disposable
+ * leftovers is in it. Setting `removeFolderOnDelete` = "0" turns this off.
  */
 export async function removeLeftoverFolders(
-  row: { type: string; title: string; library_folder?: string | null; root_folder_id?: number | null },
+  row: { type: string; title: string; year?: number | string | null; library_folder?: string | null; root_folder_id?: number | null },
   recycledPaths: string[]
 ): Promise<FolderCleanup> {
   const result: FolderCleanup = { removed: [], kept: [], unresponsive: [] };
   if (getSetting("removeFolderOnDelete") === "0") return result;
   const roots = await rootPaths();
-  // Each folder, and whether it was only worked out from a file's path.
-  const candidates = new Map<string, boolean>();
+  const candidates = new Set<string>();
   // The folder the title was stored with, which holds its artwork and NFO even when no file of it is left.
   const stored = folderSegmentsOf(row.library_folder);
   if (stored && row.root_folder_id != null) {
     const root = (await db.prepare("SELECT path FROM root_folders WHERE id = ?").get(row.root_folder_id)) as { path: string } | undefined;
-    if (root) candidates.set(path.join(path.resolve(root.path), ...stored), false);
+    if (root) candidates.add(path.join(path.resolve(root.path), ...stored));
   }
   if (!stored) {
     const template = namingTemplateOfType(row.type);
     const multiFile = !!getMediaTypeConfig(row.type).multiFilePerChild;
     for (const file of recycledPaths) {
       const own = ownFolderOf(file, roots, template, multiFile);
-      if (own) candidates.set(own, true);
+      if (own) candidates.add(own);
     }
   }
-  for (const [folder, guessed] of candidates) {
+  for (const folder of candidates) {
     if (!roots.some((r) => folder.startsWith(r + path.sep))) continue;
     if (roots.some((r) => r === folder || r.startsWith(folder + path.sep))) {
       result.kept.push({ folder, reason: "it is, or holds, a root folder" });
@@ -205,15 +250,23 @@ export async function removeLeftoverFolders(
         result.kept.push({ folder, reason: `"${tracked}" belongs to another title` });
         continue;
       }
+      const keeper = await otherTitleKeeping(folder);
+      if (keeper) {
+        result.kept.push({ folder, reason: `it is also the folder of "${keeper}"` });
+        continue;
+      }
       if (!(await hasAnyFile(folder))) {
         await fsp.rm(folder, { recursive: true, force: true }).catch(() => {});
         if (!(await pathExistsAsync(folder, walkTimeoutMs))) result.removed.push(folder);
         continue;
       }
-      const title = plainName(row.title);
-      const untracked = guessed && !(title && plainName(path.basename(folder)).includes(title)) ? await findMediaFile(folder, row.type) : null;
+      const untracked = isNamedAfter(path.basename(folder), row) ? null : await findMediaFile(folder, row.type);
       if (untracked) {
         result.kept.push({ folder, reason: `it is not named after "${row.title}" and holds "${untracked}", which is not in the library` });
+        continue;
+      }
+      if (!isRecycleBinEnabled() && !(await onlyDisposableFiles(folder))) {
+        result.kept.push({ folder, reason: "the recycle bin is off and it holds files of other kinds" });
         continue;
       }
       if (await recycleFile(folder, row.type, `${row.title} (folder)`, null)) result.removed.push(folder);
