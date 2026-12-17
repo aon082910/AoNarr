@@ -139,7 +139,7 @@ export function settingValueProblem(key: string, value: string): string | null {
     const problem = proxyUrlProblem(value);
     return problem ? `"${key}" ${problem}` : null;
   }
-  if (key === "localNetworks") {
+  if (key === "localNetworks" || key === "trustedProxies") {
     // Addresses and ranges only (a.b.c.d, a.b.c.d/n, IPv6 and its ranges): a host name cannot say where a request came from.
     const dropped: string[] = [];
     const entries = parseBypassFilter(value, (item) => dropped.push(item));
@@ -148,7 +148,10 @@ export function settingValueProblem(key: string, value: string): string | null {
     if (names) return `"${key}" takes IP addresses and ranges such as 192.168.1.0/24 or fd00::/8, not host names`;
     // A range this wide is almost always a typo, and it would make most of the internet "local".
     const wide = entries.some((entry) => (entry.kind === "net" ? entry.end - entry.start + 1 > 2 ** 24 : entry.kind === "net6" && entry.end - entry.start + 1n > 2n ** 121n));
-    if (wide) return `"${key}" has a range that is too wide (larger than a /8 for IPv4 or a /7 for IPv6): list your own network, such as 192.168.1.0/24`;
+    if (wide) {
+      const example = key === "trustedProxies" ? "list the proxy's own address, such as 192.168.1.2" : "list your own network, such as 192.168.1.0/24";
+      return `"${key}" has a range that is too wide (larger than a /8 for IPv4 or a /7 for IPv6): ${example}`;
+    }
     return null;
   }
   if (key === "allowedHosts") {

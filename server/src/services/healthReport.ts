@@ -11,7 +11,7 @@ import { getFailingJobs } from "./jobRegistry.js";
 import { UNCAUGHT_WARN_PER_HOUR, uncaughtErrorStats } from "./uncaughtErrors.js";
 import { onHealthChange } from "./healthEvents.js";
 import { readRolledBackNotice } from "../restoreGuard.js";
-import { openAccessObservations } from "../middleware/auth.js";
+import { ignoredProxyObservations, openAccessObservations } from "../middleware/auth.js";
 import { outboundDispatcherCheck, proxyBlockedReason } from "./socksProxy.js";
 import { config } from "../config.js";
 import { ENCRYPTION_KEY_PATH } from "./encryption.js";
@@ -386,6 +386,15 @@ export async function networkSecurityIssues(): Promise<HealthIssue[]> {
       source: "outbound-dispatcher",
       severity: "error",
       message: "fetch() on this Node version does not use the dispatcher that carries the proxy, bypass list and certificate settings, so none of them is in force. Run AoNarr on the Node version it ships with.",
+      transient: false,
+    });
+  }
+  const ignoredProxy = ignoredProxyObservations();
+  if ((getSetting("trustedProxies") ?? "").trim() && ignoredProxy.count > 0) {
+    issues.push({
+      source: "trusted-proxies-ignored",
+      severity: "warning",
+      message: `${ignoredProxy.count} request(s) came through ${ignoredProxy.lastPeer}, which sent forwarding headers but is not on the Trusted proxies list, so the headers were ignored and all of its visitors count as one address (they share one login lockout). If it is your proxy (the bundled web container included), add it to Trusted proxies in Settings.`,
       transient: false,
     });
   }
