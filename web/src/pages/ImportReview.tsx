@@ -35,6 +35,7 @@ export default function ImportReview() {
   const mediaTypes = useMediaTypes();
   const labelFor = (key: string) => mediaTypes.find((t) => t.key === key)?.label ?? key;
   const [items, setItems] = useState<ReviewItem[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(() => Number(localStorage.getItem("aonarr_importreview_page_size")) || 60);
@@ -43,6 +44,7 @@ export default function ImportReview() {
 
   function load() {
     const offset = (page - 1) * pageSize;
+    setLoadError(null);
     api.get<ReviewListResponse>(`/import-review?status=pending&limit=${pageSize}&offset=${offset}`).then((data) => {
       // Matching/dismissing the last item on a later page leaves this offset past the end — step
       // back rather than showing "Nothing needs review" with no pagination while items remain.
@@ -52,7 +54,7 @@ export default function ImportReview() {
       }
       setItems(data.items);
       setTotal(data.total);
-    });
+    }, (e) => setLoadError((e as Error).message));
   }
 
   useEffect(load, [page, pageSize]);
@@ -114,7 +116,16 @@ export default function ImportReview() {
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-  if (!items) return <p className="empty">Loading...</p>;
+  const loadFailed = loadError && (
+    <p role="alert" style={{ color: "var(--danger)" }}>
+      Couldn't load this page: {loadError}{" "}
+      <button type="button" onClick={load}>
+        Retry
+      </button>
+    </p>
+  );
+
+  if (!items) return loadFailed || <p className="empty">Loading...</p>;
 
   return (
     <div>
@@ -124,6 +135,8 @@ export default function ImportReview() {
         matched to a metadata provider result. Search for the right match by hand, or dismiss the
         ones you don't want.
       </p>
+      {/* A failed page change or reload keeps the rows already on screen. */}
+      {loadFailed}
 
       {items.length === 0 && <p className="empty">Nothing needs review right now.</p>}
       {items.length > 0 && (
