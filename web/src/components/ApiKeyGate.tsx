@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { hasCredentials, setApiKey, setSessionToken, UI_REQUEST_HEADERS } from "../api/client.js";
+import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { withBase } from "../utils/urlBase.js";
+import { passkeyErrorMessage, passkeyUnavailableReason } from "../utils/passkeys.js";
 import { AuthProvider } from "../context/AuthContext.js";
 import { MediaAnalysisProvider } from "../context/MediaAnalysisContext.js";
 import { BackgroundJobsProvider } from "../context/BackgroundJobsContext.js";
@@ -142,6 +144,22 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
       }
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function signInWithPasskey() {
+    setChecking(true);
+    setError(null);
+    try {
+      const begin = await postLogin<{ token: string; options: PublicKeyCredentialRequestOptionsJSON }>("/auth/passkeys/login/options", {});
+      const response = await startAuthentication({ optionsJSON: begin.options });
+      const result = await postLogin<{ token: string }>("/auth/passkeys/login", { token: begin.token, response });
+      setSessionToken(result.token);
+      setHasCreds(true);
+    } catch (err) {
+      setError(passkeyErrorMessage(err));
     } finally {
       setChecking(false);
     }
@@ -293,9 +311,17 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
         )}
 
         {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
-        <button type="submit" disabled={checking}>
-          {checking ? "Checking..." : "Continue"}
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="submit" disabled={checking}>
+            {checking ? "Checking..." : "Continue"}
+          </button>
+          {/* Only where the browser can do it: on a plain-HTTP address there is nothing the button could start. */}
+          {mode === "login" && !passkeyUnavailableReason() && (
+            <button type="button" className="secondary" onClick={signInWithPasskey} disabled={checking}>
+              Sign in with a passkey
+            </button>
+          )}
+        </div>
       </form>
     </div>
   );
