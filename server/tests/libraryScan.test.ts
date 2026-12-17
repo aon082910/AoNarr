@@ -723,6 +723,66 @@ describe("scanAndImportLibrary — series (episodic shape)", () => {
     expect(ep).toBeTruthy();
   });
 
+  it("puts a file whose name shortens the show's title in the show its folder is named for", async () => {
+    const folder = await insertRootFolder("series");
+    const showId = Number(
+      (await db.prepare(`INSERT INTO media_items (type, title, sort_title, root_folder_id, monitored, has_file, status) VALUES ('series','Star Wars - Andor','star wars - andor',?,1,0,'missing')`).run(folder.id))
+        .lastInsertRowid
+    );
+    const showDir = path.join(folder.path, "Star Wars - Andor");
+    writeFile(showDir, "Andor.S02E01.mkv");
+    writeFile(path.join(showDir, "Season 02"), "Andor - S02E02 - Sagrona Teema.mkv");
+
+    await scanAndImportLibrary("series");
+
+    const shows = (await db.prepare("SELECT title FROM media_items WHERE type='series'").all()) as any[];
+    expect(shows.map((s) => s.title)).toEqual(["Star Wars - Andor"]);
+    const eps = (await db.prepare("SELECT episode_number FROM episodes WHERE media_item_id = ? AND has_file = 1 ORDER BY episode_number").all(showId)) as any[];
+    expect(eps.map((e) => e.episode_number)).toEqual([1, 2]);
+  });
+
+  it("puts a file in the show whose stored folder it is in, when neither its name nor the folder's is the show's title", async () => {
+    const folder = await insertRootFolder("series");
+    const showId = Number(
+      (
+        await db
+          .prepare(
+            `INSERT INTO media_items (type, title, sort_title, root_folder_id, library_folder, monitored, has_file, status) VALUES ('series','Marvel''s Agents of S.H.I.E.L.D.','marvel''s agents of s.h.i.e.l.d.',?,'A/Agents of SHIELD',1,0,'missing')`
+          )
+          .run(folder.id)
+      ).lastInsertRowid
+    );
+    writeFile(path.join(folder.path, "A", "Agents of SHIELD", "Season 01"), "Agents.of.SHIELD.S01E01.mkv");
+
+    await scanAndImportLibrary("series");
+
+    expect((await db.prepare("SELECT * FROM media_items WHERE type='series'").all()) as any[]).toHaveLength(1);
+    expect(await db.prepare("SELECT * FROM episodes WHERE media_item_id = ? AND has_file = 1").get(showId)).toBeTruthy();
+  });
+
+  it("still creates a show of its own for a file in a folder several shows share, or loose in the root", async () => {
+    const folder = await insertRootFolder("series");
+    const blueyId = Number(
+      (await db.prepare(`INSERT INTO media_items (type, title, sort_title, root_folder_id, monitored, has_file, status) VALUES ('series','Bluey','bluey',?,1,1,'downloaded')`).run(folder.id))
+        .lastInsertRowid
+    );
+    const kids = path.join(folder.path, "Kids");
+    const blueyFile = writeFile(kids, "Bluey.S01E01.mkv");
+    await db
+      .prepare("INSERT INTO episodes (media_item_id, season_number, episode_number, title, has_file, file_path, monitored) VALUES (?, 1, 1, 'Ep', 1, ?, 1)")
+      .run(blueyId, blueyFile);
+    // Named as the root folder is: a file loose in the root is not in this show's folder.
+    await db.prepare(`INSERT INTO media_items (type, title, sort_title, monitored, has_file, status) VALUES ('series','Series','series',1,0,'missing')`).run();
+    writeFile(kids, "Peppa.Pig.S01E02.mkv");
+    writeFile(folder.path, "Andor.S01E01.mkv");
+
+    await scanAndImportLibrary("series");
+
+    const shows = (await db.prepare("SELECT title FROM media_items WHERE type='series' ORDER BY title").all()) as any[];
+    expect(shows.map((s) => s.title)).toEqual(["Andor", "Bluey", "Peppa Pig", "Series"]);
+    expect((await db.prepare("SELECT * FROM episodes WHERE media_item_id = ?").all(blueyId)) as any[]).toHaveLength(1);
+  });
+
   it("falls back to a Season-folder + bare-E-marker filename when the file itself has no season/episode", async () => {
     const folder = await insertRootFolder("series");
     writeFile(path.join(folder.path, "Some Show", "Season 02"), "E03.mkv");
