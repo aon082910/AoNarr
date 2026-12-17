@@ -1953,7 +1953,12 @@ function isMergedId(merged: Record<string, string>, key: string, value: string):
  * numbered children beside the ones it had, all monitored. */
 function ownProviderIds(externalIds: Record<string, string>, extraMetadataJson: string | null | undefined): Record<string, string> {
   const merged = mergedProviderIds(externalIds, parseExtraMetadata(extraMetadataJson));
-  const own = Object.fromEntries(Object.entries(externalIds).filter(([key, value]) => !isMergedId(merged, key, value)));
+  // A TVDB id after a leading tvmaze id came with TVMaze's own result (it lists the show's TVDB id): the show is
+  // TVMaze's, and looked up or listed by that id it would take TVDB's details and seasons instead.
+  const tvmazeOwn = Object.keys(externalIds)[0] === "tvmaze";
+  const own = Object.fromEntries(
+    Object.entries(externalIds).filter(([key, value]) => !isMergedId(merged, key, value) && !(key === "tvdb" && tvmazeOwn))
+  );
   return Object.keys(own).length > 0 ? own : externalIds;
 }
 

@@ -179,6 +179,39 @@ describe("Refresh of an item whose other-provider ids were merged in before they
     ).toEqual({ tvdb: "81189", tmdb: "1396" });
   });
 
+  it("refreshes a show added through TVMaze from TVMaze, not from the TVDB id TVMaze's result carried", async () => {
+    const showId = await insertItem("series", "Maze Show", { tvmaze: "5", tvdb: "81189", imdb: "tt9" }, null);
+    fetchByExternalId.mockImplementation(async (_type: string, provider: string, id: string) => ({
+      title: "Maze Show",
+      year: 2020,
+      overview: `From ${provider}`,
+      posterUrl: null,
+      externalIds: { [provider]: id },
+    }));
+
+    await refreshOneMediaItem(showId);
+
+    expect(fetchByExternalId).toHaveBeenCalledTimes(1);
+    expect(fetchByExternalId).toHaveBeenCalledWith("series", "tvmaze", "5");
+    expect(fetchSeriesEpisodesFor).toHaveBeenCalledWith({ tvmaze: "5", imdb: "tt9" });
+    const row = (await db.prepare("SELECT overview, external_ids FROM media_items WHERE id = ?").get(showId)) as any;
+    expect(row.overview).toBe("From tvmaze");
+    expect(JSON.parse(row.external_ids)).toEqual({ tvmaze: "5", tvdb: "81189", imdb: "tt9" }); // the TVDB id stays for TheXEM
+  });
+
+  it("merges the TVDB and IMDb ids TVMaze's result carries into a TMDB show as additional ids", async () => {
+    const showId = await insertItem("series", "Legacy Show", { tmdb: "1396" }, null);
+    searchMetadata.mockImplementation(async (_type: string, _query: string, provider: string) =>
+      provider === "tvmaze" ? [{ title: "Legacy Show", year: null, overview: null, posterUrl: null, externalIds: { tvmaze: "5", tvdb: "81189", imdb: "tt9" } }] : []
+    );
+
+    expect(await matchAdditionalProviders(showId)).toEqual([{ provider: "tvmaze", episodesAdded: 0 }]);
+
+    const row = (await db.prepare("SELECT type, external_ids, extra_metadata FROM media_items WHERE id = ?").get(showId)) as any;
+    expect(JSON.parse(row.external_ids)).toEqual({ tmdb: "1396", tvmaze: "5", tvdb: "81189", imdb: "tt9" });
+    expect(childListProviderIds(row)).toEqual({ tmdb: "1396" });
+  });
+
   it("keeps a show on its first stored id when a fetch from its own provider staged that id too", async () => {
     // "Fetch from TVDB" staged the show's own TVDB result beside the merged TMDB one.
     const showId = await insertItem("series", "Legacy Show", { tvdb: "81189", tmdb: "1396" }, {
