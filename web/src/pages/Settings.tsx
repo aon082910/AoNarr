@@ -1651,7 +1651,8 @@ export default function Settings() {
     // The server refuses a folder that still has titles unless told how: with the titles removed, or left without a folder.
     const qs = deleteMedia ? `?deleteMedia=1${deleteFiles ? "&deleteFiles=1" : ""}` : impact && impact.itemCount > 0 ? "?force=1" : "";
     try {
-      await api.del(`/root-folders/${id}${qs}`);
+      const result = await api.del<{ warnings?: string[] } | undefined>(`/root-folders/${id}${qs}`);
+      for (const warning of result?.warnings ?? []) notify.error(warning, 10000);
     } catch (err) {
       notify.error((err as Error).message);
       return;
@@ -3369,7 +3370,7 @@ export default function Settings() {
                   {help("Automatic search only, and only after the album's own search found no usable release. The discography is looked for once per wait of the artist's search backoff, one that holds an album that is not out yet is never taken, and a discography that covers more than 15 albums is not taken this way. RSS feeds and IRC announces take a discography whenever the setting above is on, with two or more albums missing.")}
                   {choice("collectionGrabs", "Download an author's complete collection", "1", [["1", "On: when three or more books are missing, one collection (\"Complete Works\", \"Books 1-12\") fills them (default)"], ["0", "Off: books are searched one by one"]])}
                   {help("A collection is taken automatically only when it names the author, holds an ebook format, and would add at least three missing books that are at least 30% of the books it covers. A collection picked by hand has no minimum. Files in it are matched to your books by name; any that do not match one book stay in the download.")}
-                  {choice("removeFolderOnDelete", "Delete with files also takes the title's folder", "1", [["1", "On: artwork, NFO, subtitles and extras go to the recycle bin (default)"], ["0", "Off: only the files"]])}
+                  {choice("removeFolderOnDelete", "Delete with files also takes the title's folder", "1", [["1", "On: the folder and everything in it, files that are not in the library included (default)"], ["0", "Off: only the files in the library"]])}
                   {choice("deleteEmptyFolders", "Remove folders left empty by deleting one file", "0", [["0", "Off (default)"], ["1", "On"]])}
                   {choice("fileDate", "Date imported files by", "none", [["none", "The download time (default)"], ["localAirDate", "The air date (local time)"], ["utcAirDate", "The air date (UTC)"]])}
                   {choice("importExtraFiles", "Import subtitles that came with the release", "0", [["0", "Off (default)"], ["1", "On"]])}

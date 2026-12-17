@@ -237,10 +237,11 @@ rootFoldersRouter.delete(
     }
 
     let removedCount = 0;
+    const warnings: string[] = [];
     if (req.query.deleteMedia === "1") {
       const items = (await db.prepare("SELECT * FROM media_items WHERE root_folder_id = ?").all(req.params.id)) as any[];
       for (const item of items) {
-        await deleteMediaItemCascade(item, req.query.deleteFiles === "1");
+        await deleteMediaItemCascade(item, req.query.deleteFiles === "1", false, { warnings });
         removedCount++;
       }
     }
@@ -253,6 +254,11 @@ rootFoldersRouter.delete(
       "root_folder_removed",
       `${folder.path}${removedCount > 0 ? ` — ${removedCount} media item(s) removed${req.query.deleteFiles === "1" ? " (files recycled)" : ""}` : ""}`
     );
+    // Removed; only some of the titles' folders were left in place. Said instead of a bare 204, as the single delete does.
+    if (warnings.length > 0) {
+      res.json({ deleted: true, warnings: warnings.slice(0, 20) });
+      return;
+    }
     res.status(204).send();
   })
 );

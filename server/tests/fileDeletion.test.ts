@@ -111,27 +111,139 @@ describe("delete with files takes the title's folder too (MM12)", () => {
     expect(fs.existsSync(path.join(movieRoot, "Movie (2020)"))).toBe(false);
   });
 
-  it("leaves the folder when another title's file is in it", async () => {
+  it("leaves the folder when another title's file is in it, and says so", async () => {
     const shared = path.join(movieRoot, "Collection");
     const a = write(path.join(shared, "A (2020).mkv"));
     const b = write(path.join(shared, "B (2021).mkv"));
     const idA = await insertMovie("A", a);
     await insertMovie("B", b);
 
-    await authed(request(app).delete(`/api/media/${idA}?deleteFiles=1`)).expect(204);
+    const res = await authed(request(app).delete(`/api/media/${idA}?deleteFiles=1`)).expect(200);
 
     expect(fs.existsSync(a)).toBe(false);
     expect(fs.existsSync(b)).toBe(true);
+    expect(res.body.warnings).toHaveLength(1);
+    expect(res.body.warnings[0]).toContain(shared);
+    expect(res.body.warnings[0]).toMatch(/left in place.*belongs to another title/);
   });
 
-  it("leaves the folder when it still holds media nobody tracks", async () => {
-    const file = write(path.join(movieRoot, "Movie (2020)", "Movie (2020).mkv"));
-    const stray = write(path.join(movieRoot, "Movie (2020)", "Movie (2020) Director's Cut.mkv"));
-    const id = await insertMovie("Movie", file);
+  it("takes the folder with the media in it that nobody tracks, so no scan brings the title back", async () => {
+    const e1 = write(path.join(tvRoot, "Show (2019)", "Season 01", "Show - S01E01.mkv"));
+    write(path.join(tvRoot, "Show (2019)", "Season 01", "Show - S01E01 WEBDL-1080p.mkv"));
+    write(path.join(tvRoot, "Show (2019)", "Season 02", "Show - S02E01.mkv"));
+    const { id } = await insertShow("Show", [e1]);
+    await db.prepare("UPDATE media_items SET year = 2019 WHERE id = ?").run(id);
 
     await authed(request(app).delete(`/api/media/${id}?deleteFiles=1`)).expect(204);
 
-    expect(fs.existsSync(stray)).toBe(true);
+    expect(fs.existsSync(path.join(tvRoot, "Show (2019)"))).toBe(false);
+    const binned = (await db.prepare("SELECT title FROM recycle_bin").all()) as { title: string }[];
+    expect(binned.map((b) => b.title)).toContain("Show (folder)");
+  });
+
+  it("takes a folder that holds untracked media when it is named after the title, with or without the year and a provider id", async () => {
+    for (const [title, folder] of [
+      ["Chicago P.D.", "Chicago P D"],
+      ["Plain", "Plain"],
+      ["Tagged", "Tagged (2019) {tvdb-12345}"],
+    ]) {
+      const e1 = write(path.join(tvRoot, folder, "Season 01", "x - S01E01.mkv"));
+      write(path.join(tvRoot, folder, "Season 01", "x - S01E02.mkv"));
+      const { id } = await insertShow(title, [e1]);
+      await db.prepare("UPDATE media_items SET year = 2019 WHERE id = ?").run(id);
+
+      await authed(request(app).delete(`/api/media/${id}?deleteFiles=1`)).expect(204);
+
+      expect(fs.existsSync(path.join(tvRoot, folder))).toBe(false);
+    }
+  });
+
+  it("leaves a folder whose name only contains the title, or carries another year, when it holds untracked media", async () => {
+    const her = write(path.join(movieRoot, "Others", "Her (2013).mkv"));
+    const other = write(path.join(movieRoot, "Others", "The Others (2001).mkv"));
+    const id = await insertMovie("Her", her);
+    await db.prepare("UPDATE media_items SET year = 2013 WHERE id = ?").run(id);
+    const remake = write(path.join(movieRoot, "Dune (1984)", "Dune (2021).mkv"));
+    const original = write(path.join(movieRoot, "Dune (1984)", "Dune (1984).mkv"));
+    const idRemake = await insertMovie("Dune", remake);
+    await db.prepare("UPDATE media_items SET year = 2021 WHERE id = ?").run(idRemake);
+
+    const res = await authed(request(app).delete(`/api/media/${id}?deleteFiles=1`)).expect(200);
+    const resRemake = await authed(request(app).delete(`/api/media/${idRemake}?deleteFiles=1`)).expect(200);
+
+    expect(fs.existsSync(her)).toBe(false);
+    expect(fs.existsSync(other)).toBe(true);
+    expect(res.body.warnings[0]).toContain(path.join(movieRoot, "Others"));
+    expect(res.body.warnings[0]).toContain("The Others (2001).mkv");
+    expect(fs.existsSync(original)).toBe(true);
+    expect(resRemake.body.warnings[0]).toContain("Dune (1984).mkv");
+  });
+
+  it("checks a stored folder the same way: a shared one that holds untracked media stays, and says so", async () => {
+    const mine = write(path.join(movieRoot, "Kids", "Movie (2020).mkv"));
+    const other = write(path.join(movieRoot, "Kids", "Another Film (2021).mkv"));
+    const id = await insertMovie("Movie", mine);
+    await db.prepare("UPDATE media_items SET library_folder = 'Kids', root_folder_id = (SELECT id FROM root_folders WHERE path = ?) WHERE id = ?").run(movieRoot, id);
+
+    const res = await authed(request(app).delete(`/api/media/${id}?deleteFiles=1`)).expect(200);
+
+    expect(fs.existsSync(mine)).toBe(false);
+    expect(fs.existsSync(other)).toBe(true);
+    expect(res.body.warnings[0]).toMatch(/left in place: it is not named after "Movie" and holds .*Another Film \(2021\)\.mkv/);
+  });
+
+  it("takes a stored folder under another name when only the title's own leftovers are in it", async () => {
+    const e1 = write(path.join(tvRoot, "Old Name", "Season 01", "x - S01E01.mkv"));
+    const nfo = write(path.join(tvRoot, "Old Name", "tvshow.nfo"));
+    const { id } = await insertShow("Show", [e1]);
+    await db.prepare("UPDATE media_items SET library_folder = 'Old Name', root_folder_id = (SELECT id FROM root_folders WHERE path = ?) WHERE id = ?").run(tvRoot, id);
+
+    await authed(request(app).delete(`/api/media/${id}?deleteFiles=1`)).expect(204);
+
+    expect(fs.existsSync(nfo)).toBe(false);
+  });
+
+  it("leaves a folder that is another title's stored folder, even when that title has no files yet", async () => {
+    const e1 = write(path.join(tvRoot, "Andor", "Season 01", "Andor - S01E01.mkv"));
+    const { id } = await insertShow("Andor", [e1]);
+    await db
+      .prepare("INSERT INTO media_items (type, title, sort_title, root_folder_id, library_folder, monitored, has_file, status) VALUES ('series', 'Star Wars: Andor', 'star wars: andor', (SELECT id FROM root_folders WHERE path = ?), 'Andor', 1, 0, 'missing')")
+      .run(tvRoot);
+    write(path.join(tvRoot, "Andor", "poster.jpg"));
+
+    const res = await authed(request(app).delete(`/api/media/${id}?deleteFiles=1`)).expect(200);
+
+    expect(fs.existsSync(e1)).toBe(false);
+    expect(fs.existsSync(path.join(tvRoot, "Andor", "poster.jpg"))).toBe(true);
+    expect(res.body.warnings[0]).toMatch(/left in place: it is also the folder of "Star Wars: Andor"/);
+  });
+
+  it("returns the folders left in place when a root folder is removed with its titles and files", async () => {
+    const a = write(path.join(movieRoot, "Kids", "Movie (2020).mkv"));
+    const other = write(path.join(movieRoot, "Kids", "Another Film (2021).mkv"));
+    const clean = write(path.join(movieRoot, "Clean (2020)", "Clean (2020).mkv"));
+    const rootId = Number(((await db.prepare("SELECT id FROM root_folders WHERE path = ?").get(movieRoot)) as any).id);
+    for (const [title, file] of [["Movie", a], ["Clean", clean]]) {
+      await db.prepare("UPDATE media_items SET root_folder_id = ? WHERE id = ?").run(rootId, await insertMovie(title, file));
+    }
+
+    const res = await authed(request(app).delete(`/api/root-folders/${rootId}?deleteMedia=1&deleteFiles=1`)).expect(200);
+
+    expect(fs.existsSync(other)).toBe(true);
+    expect(fs.existsSync(path.join(movieRoot, "Clean (2020)"))).toBe(false);
+    expect(res.body.warnings).toHaveLength(1);
+    expect(res.body.warnings[0]).toContain("Another Film (2021).mkv");
+  });
+
+  it("names the folders a bulk delete left in place", async () => {
+    const a = write(path.join(movieRoot, "Collection", "A (2020).mkv"));
+    const b = write(path.join(movieRoot, "Collection", "B (2021).mkv"));
+    const idA = await insertMovie("A", a);
+    await insertMovie("B", b);
+
+    const res = await authed(request(app).post("/api/media/bulk/delete")).send({ mediaItemIds: [idA], deleteFiles: true }).expect(200);
+
+    expect(res.body.warnings[0]).toMatch(/left in place.*belongs to another title/);
   });
 
   it("leaves the folder when the setting is off, and never touches disk without deleteFiles", async () => {
@@ -282,22 +394,31 @@ describe("what a delete may take and refuse (R25-05, R25-06, R25-15, R25-19)", (
     const { id } = await insertShow("Show", [file]);
     await db.prepare("UPDATE media_items SET library_folder = 'Kids', root_folder_id = (SELECT id FROM root_folders WHERE path = ?) WHERE id = ?").run(tvRoot, id);
 
-    await authed(request(app).delete(`/api/media/${id}?deleteFiles=1`)).expect(204);
+    const res = await authed(request(app).delete(`/api/media/${id}?deleteFiles=1`)).expect(200);
 
     expect(fs.existsSync(path.join(nested, "keep.txt"))).toBe(true);
+    expect(res.body.warnings[0]).toMatch(/left in place: it is, or holds, a root folder/);
   });
 
-  it("keeps files of other kinds in the title's folder when the recycle bin is off", async () => {
+  it("keeps files of other kinds in the title's folder when the recycle bin is off, and says so", async () => {
     const file = write(path.join(movieRoot, "Film (2020)", "Film (2020).mkv"));
     write(path.join(movieRoot, "Film (2020)", "poster.jpg"));
     const notes = write(path.join(movieRoot, "Film (2020)", "my-notes-about-film.docx"));
     const id = await insertMovie("Film", file);
+    const gone = write(path.join(movieRoot, "Gone (2020)", "Gone (2020).mkv"));
+    write(path.join(movieRoot, "Gone (2020)", "poster.jpg"));
+    const idGone = await insertMovie("Gone", gone);
     setSetting("recycleBinEnabled", "0");
 
-    await authed(request(app).delete(`/api/media/${id}?deleteFiles=1`)).expect(204);
+    const res = await authed(request(app).delete(`/api/media/${id}?deleteFiles=1`));
+    const resGone = await authed(request(app).delete(`/api/media/${idGone}?deleteFiles=1`));
 
     setSetting("recycleBinEnabled", "1");
+    expect(res.status).toBe(200);
     expect(fs.existsSync(notes)).toBe(true);
+    expect(res.body.warnings[0]).toMatch(/left in place: the recycle bin is off and it holds files of other kinds/);
+    expect(resGone.status).toBe(204);
+    expect(fs.existsSync(path.join(movieRoot, "Gone (2020)"))).toBe(false);
   });
 
   it("refuses to delete the file of a series row whose path is its folder, and of a folder that is not an album", async () => {

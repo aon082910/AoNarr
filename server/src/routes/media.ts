@@ -2122,9 +2122,13 @@ async function addImportExclusion(row: any): Promise<void> {
     .run(row.type, row.title, row.year ?? null, externalId, externalProvider, "Excluded on delete");
 }
 
-/** What to tell the admin about folders the delete could not look at because their storage did not answer. */
-function folderWarnings(cleanup: { unresponsive: string[] }): string[] {
-  return cleanup.unresponsive.map((folder) => `The storage holding "${folder}" did not answer, so that folder was left in place; remove it by hand if it should go`);
+/** What to tell the admin about the folders a delete with files left in place: a folder still there with media in it
+ * is a title the next library scan adds back, which a line in the log alone did not tell anyone. */
+function folderWarnings(cleanup: { kept: { folder: string; reason: string }[]; unresponsive: string[] }): string[] {
+  return [
+    ...cleanup.unresponsive.map((folder) => `The storage holding "${folder}" did not answer, so that folder was left in place; remove it by hand if it should go`),
+    ...cleanup.kept.filter((k) => !cleanup.unresponsive.includes(k.folder)).map((k) => `The folder "${k.folder}" was left in place: ${k.reason}`),
+  ];
 }
 
 /** Shared by the single-item DELETE route below, the bulk remove above and the root-folder
@@ -2198,7 +2202,7 @@ mediaRouter.delete(
       "media_deleted",
       `${row.title} (${row.type})${req.query.deleteFiles === "1" ? " — files recycled" : ""}`
     );
-    // Removed, and its files recycled; only the clean-up of its folder could not be done. Said instead of a bare 204.
+    // Removed, and its files recycled; only its folder was left in place. Said instead of a bare 204.
     if (warnings.length > 0) {
       res.json({ deleted: true, warnings });
       return;
