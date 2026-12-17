@@ -14,6 +14,9 @@ import { findPossibleDuplicates } from "../services/duplicateCheck.js";
 import { withLibraryAddLock } from "../services/importLists.js";
 import { resolveAddQualityProfileId } from "../services/rootFolderDefaults.js";
 import { clampLimit, clampOffset } from "../services/mediaQuery.js";
+import { contentRatingRank, isRatingBlocked } from "../services/contentRatings.js";
+import { fetchByExternalId } from "../services/metadata.js";
+import { getSetting } from "../services/settingsStore.js";
 
 export const requestsRouter = Router();
 
@@ -64,6 +67,28 @@ function requestPosterUrl(raw: unknown): string | null {
   if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
   const host = url.hostname.toLowerCase();
   return REQUEST_POSTER_HOSTS.some((h) => host === h || host.endsWith(`.${h}`)) ? url.href : null;
+}
+
+/** The library types whose titles carry an MPAA or TV rating (services/contentRatings.ts); an
+ * account's content rating limit says nothing about a request for any other type. */
+const RATED_REQUEST_TYPES = new Set(["movie", "series", "anime"]);
+
+const comparableTitle = (title: unknown) => String(title).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** The content rating of the title a request asks for, or null when the server cannot establish
+ * it. A request carries no rating, and one the account sent could not be trusted anyway, so it is
+ * looked up at TMDB by the id the request names. That id is the account's word too: it only counts
+ * when TMDB's title for it is the requested title, or a restricted account could borrow the id of
+ * a children's film. A request typed in by hand has no id, and a title search returns no ratings. */
+async function requestedContentRating(b: any): Promise<string | null> {
+  const tmdbId = JSON.parse(requestExternalIdsJson(b.externalIds) ?? "{}").tmdb;
+  if (!/^\d+$/.test(String(tmdbId ?? "")) || !getSetting("tmdbApiKey")) return null;
+  try {
+    const found = await fetchByExternalId(b.type, "tmdb", String(tmdbId));
+    return comparableTitle(found.title) === comparableTitle(b.title) ? (found.contentRating ?? null) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Shared by the admin approve endpoint and auto-approval on submit — creates the real library
@@ -264,6 +289,19 @@ requestsRouter.post(
     // library this account can't even see, downloaded with no admin ever reviewing it.
     if (!(user.allowedTypes ?? []).includes(b.type)) throw new HttpError(403, "You don't have access to this library");
 
+    // The account's content rating limit hides such a title everywhere else; here it would add one.
+    // Unlike a library item, which stays visible while unrated, a title whose rating is not known
+    // is not added on the account's say-so: the request waits for an admin. Looked up before the
+    // lock and the transaction below, which must not be held across a call to TMDB.
+    let ratingCleared = true;
+    if (contentRatingRank(user.maxContentRating) !== null && RATED_REQUEST_TYPES.has(b.type)) {
+      const rating = await requestedContentRating(b);
+      if (isRatingBlocked(rating, user.maxContentRating)) {
+        throw new HttpError(403, `"${b.title}" is rated ${rating}, above the ${user.maxContentRating} limit on your account`);
+      }
+      ratingCleared = rating !== null;
+    }
+
     // The duplicate check (across every account's requests), the pending quota and auto-approve's
     // library duplicate check are all check-then-insert. On Postgres each await is real I/O, so
     // parallel submissions, from one account or several, would all pass the checks before any of
@@ -317,7 +355,7 @@ requestsRouter.post(
 
       let row = (await db.prepare("SELECT * FROM requests WHERE id = ?").get(result.lastInsertRowid)) as any;
       let autoApproved: boolean | null = null;
-      if (user.autoApprove) {
+      if (user.autoApprove && ratingCleared) {
         const approval = await approveRequestRow(row, null, null, false);
         autoApproved = "mediaItemId" in approval;
         if (autoApproved) row = await db.prepare("SELECT * FROM requests WHERE id = ?").get(result.lastInsertRowid);
