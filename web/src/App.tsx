@@ -465,6 +465,10 @@ export default function App() {
                   ? { position: "fixed", inset: 0, width: "100%", zIndex: 25, overflowY: "auto" }
                   : undefined
             }
+            // The mobile drawer covers the page, so a link that is followed also closes it. A group heading has no href and only opens its group.
+            onClick={(e) => {
+              if (isMobile && (e.target as Element).closest("a[href]")) setSidebarCollapsed(true);
+            }}
           >
             <div className="brand" style={{ justifyContent: "space-between" }}>
               <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
