@@ -4,6 +4,7 @@ import Modal from "../components/Modal.js";
 import type { DownloadClient, Tag } from "../types.js";
 import { formatBytes } from "../utils/format.js";
 import { notify } from "../utils/notify.js";
+import { confirmDialog } from "../utils/confirmDialog.js";
 import { useMediaTypes } from "../hooks/useMediaTypes.js";
 import { useSortableTable } from "../hooks/useSortableTable.js";
 import { PlusCircleIcon, ZapIcon } from "../components/NavIcons.js";
@@ -107,7 +108,14 @@ export default function DownloadClients() {
   }
 
   async function removeMapping(id: number) {
-    await api.del(`/remote-path-mappings/${id}`);
+    const remotePath = mappings.find((m) => m.id === id)?.remotePath ?? "";
+    if (!(await confirmDialog({ title: "Delete remote path mapping", message: `Delete the remote path mapping for "${remotePath}"?`, danger: true }))) return;
+    try {
+      await api.del(`/remote-path-mappings/${id}`);
+    } catch (e) {
+      notify.error((e as Error).message);
+      return;
+    }
     load();
   }
 

@@ -288,7 +288,12 @@ export default function LibraryType() {
     const kind = groupId ? groupDetail?.nextKind ?? groupLevels[0] : groupLevels[0];
     const name = await promptDialog({ title: "New group", label: `New ${KIND_LABEL[kind ?? ""] ?? kind}:`, confirmLabel: "Create" });
     if (!name?.trim()) return;
-    await api.post("/library-groups", { mediaType: type, kind, name: name.trim(), parentGroupId: groupId ?? null });
+    try {
+      await api.post("/library-groups", { mediaType: type, kind, name: name.trim(), parentGroupId: groupId ?? null });
+    } catch (e) {
+      notify.error((e as Error).message);
+      return;
+    }
     if (groupId) {
       api.get<LibraryGroup[]>(`/library-groups?mediaType=${type}&parentId=${groupId}`).then(setChildGroups);
     } else {
@@ -306,7 +311,12 @@ export default function LibraryType() {
       }))
     )
       return;
-    await api.del(`/library-groups/${g.id}`);
+    try {
+      await api.del(`/library-groups/${g.id}`);
+    } catch (err) {
+      notify.error((err as Error).message);
+      return;
+    }
     setChildGroups((prev) => prev.filter((c) => c.id !== g.id));
   }
 
@@ -948,7 +958,12 @@ export function LibraryItemGrid({
     if (!activeViewId) return;
     const view = savedViews.find((v) => v.id === activeViewId);
     if (!view || !(await confirmDialog({ title: "Delete saved view", message: `Delete the saved view "${view.name}"?`, danger: true }))) return;
-    await api.del(`/library-views/${activeViewId}`);
+    try {
+      await api.del(`/library-views/${activeViewId}`);
+    } catch (e) {
+      notify.error((e as Error).message);
+      return;
+    }
     setSavedViews((prev) => prev.filter((v) => v.id !== activeViewId));
     setActiveViewId("");
   }
