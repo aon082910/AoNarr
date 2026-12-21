@@ -23,6 +23,12 @@ async function loadMediaTypes(): Promise<MediaTypeInfo[]> {
   return inflight;
 }
 
+/** Whether the list has arrived, so a page can tell "still loading" from "no such library type". A
+ * component that uses useMediaTypes() renders again when it arrives. */
+export function mediaTypesLoaded(): boolean {
+  return cache !== null;
+}
+
 /** The library-type registry (label, shape, child label) — fetched once and cached module-wide. */
 export function useMediaTypes(): MediaTypeInfo[] {
   const [types, setTypes] = useState<MediaTypeInfo[]>(cache ?? []);
