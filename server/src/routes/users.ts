@@ -118,6 +118,9 @@ usersRouter.patch(
       // A password reset should invalidate any session issued under the old password — otherwise
       // a compromised account stays logged in elsewhere even after the admin "fixes" it.
       await db.prepare("DELETE FROM sessions WHERE user_id = ?").run(req.params.id);
+      // A reset is what an admin does for a lost or taken-over account: a passkey added under the old password
+      // would otherwise still open it. The user adds theirs again after signing in.
+      await db.prepare("DELETE FROM passkeys WHERE user_id = ?").run(req.params.id);
       logAuditEvent(actor.userId, actor.username, "user_password_reset", (existing as any).username);
     }
     if (b.maxPendingRequests !== undefined) {
@@ -200,6 +203,7 @@ usersRouter.delete(
       if (Number(admins.c) <= 1) throw new HttpError(400, "Can't delete the last admin account");
     }
     await db.prepare("DELETE FROM sessions WHERE user_id = ?").run(req.params.id);
+    await db.prepare("DELETE FROM passkeys WHERE user_id = ?").run(req.params.id);
     const result = await db.prepare("DELETE FROM users WHERE id = ?").run(req.params.id);
     if (result.changes === 0) throw new HttpError(404, "User not found");
     if (existing) {

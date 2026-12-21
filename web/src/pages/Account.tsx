@@ -1,12 +1,24 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, setSessionToken, uploadFormFile, useAvatarUrl } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.js";
+import { startRegistration, type PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/browser";
 import { notify } from "../utils/notify.js";
+import { confirmDialog } from "../utils/confirmDialog.js";
+import { promptDialog } from "../utils/promptDialog.js";
+import { formatDateTime } from "../utils/dateFormat.js";
+import { passkeyErrorMessage, passkeyUnavailableReason } from "../utils/passkeys.js";
 import { PencilIcon, TrashIcon } from "../components/ActionIcons.js";
 import { GlobeIcon, PlusCircleIcon, UserIcon } from "../components/NavIcons.js";
 import DesignPicker from "../components/DesignPicker.js";
 import TotpQrCode from "../components/TotpQrCode.js";
 import type { SocialLink, User } from "../types.js";
+
+interface Passkey {
+  id: number;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
 
 /** Self-service profile (photo, display name, bio, social links) plus password change and two-factor setup for the
  * logged-in account — household or admin-via-session. Reachable by everyone (unlike Settings,
@@ -30,6 +42,14 @@ export default function Account() {
   const [passwordCode, setPasswordCode] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [changingPassword, setChangingPassword] = useState(false);
+
+  const [passkeys, setPasskeys] = useState<Passkey[]>([]);
+  const [passkeyName, setPasskeyName] = useState("");
+  const [passkeyPassword, setPasskeyPassword] = useState("");
+  const [passkeyCode, setPasskeyCode] = useState("");
+  const [passkeyError, setPasskeyError] = useState<string | null>(null);
+  const [addingPasskey, setAddingPasskey] = useState(false);
+  const passkeyUnavailable = passkeyUnavailableReason();
 
   const [displayName, setDisplayName] = useState(auth.user?.displayName ?? "");
   const [bio, setBio] = useState(auth.user?.bio ?? "");
@@ -144,6 +164,69 @@ export default function Account() {
       setPasswordError((err as Error).message);
     } finally {
       setChangingPassword(false);
+    }
+  }
+
+  const userId = auth.user?.id;
+  useEffect(() => {
+    if (userId == null) return;
+    api
+      .get<Passkey[]>("/auth/passkeys")
+      .then(setPasskeys)
+      .catch(() => setPasskeys([]));
+  }, [userId]);
+
+  async function addPasskey(e: FormEvent) {
+    e.preventDefault();
+    if (!passkeyName.trim() || !passkeyPassword) return;
+    setAddingPasskey(true);
+    setPasskeyError(null);
+    try {
+      const begin = await api.post<{ token: string; options: PublicKeyCredentialCreationOptionsJSON }>("/auth/passkeys/register/options", {
+        name: passkeyName.trim(),
+        currentPassword: passkeyPassword,
+        ...(enabled ? { code: passkeyCode } : {}),
+      });
+      // The password has done its job once the server handed out the options; it is not kept while the browser asks.
+      setPasskeyPassword("");
+      setPasskeyCode("");
+      const response = await startRegistration({ optionsJSON: begin.options });
+      const added = await api.post<Passkey>("/auth/passkeys/register", { token: begin.token, response });
+      setPasskeys((prev) => [...prev, added]);
+      setPasskeyName("");
+      notify.success("Passkey added. You can sign in with it from now on.");
+    } catch (err) {
+      setPasskeyError(passkeyErrorMessage(err));
+    } finally {
+      setAddingPasskey(false);
+    }
+  }
+
+  async function renamePasskey(passkey: Passkey) {
+    const name = await promptDialog({ title: "Rename passkey", label: "Name", defaultValue: passkey.name, confirmLabel: "Rename" });
+    if (name === null || !name.trim() || name.trim() === passkey.name) return;
+    try {
+      await api.patch(`/auth/passkeys/${passkey.id}`, { name: name.trim() });
+      setPasskeys((prev) => prev.map((p) => (p.id === passkey.id ? { ...p, name: name.trim() } : p)));
+    } catch (err) {
+      notify.error((err as Error).message);
+    }
+  }
+
+  async function removePasskey(passkey: Passkey) {
+    const confirmed = await confirmDialog({
+      title: "Remove passkey",
+      message: `Remove "${passkey.name}"? It will no longer sign you in. Your password keeps working.`,
+      confirmLabel: "Remove",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.del(`/auth/passkeys/${passkey.id}`);
+      setPasskeys((prev) => prev.filter((p) => p.id !== passkey.id));
+      notify.success("Passkey removed.");
+    } catch (err) {
+      notify.error((err as Error).message);
     }
   }
 
@@ -454,6 +537,69 @@ export default function Account() {
             <button type="button" onClick={startSetup}>
               Set up two-factor authentication
             </button>
+          )}
+        </div>
+
+        <h2>Passkeys</h2>
+        <div className="form-panel" style={{ maxWidth: 420 }}>
+          <p style={{ color: "var(--muted)", fontSize: "0.85rem", marginTop: 0 }}>
+            A passkey signs you in with this device's fingerprint, face or PIN instead of typing your password. Your
+            password keeps working.
+          </p>
+          {passkeys.length === 0 && <p className="empty">No passkeys yet.</p>}
+          {passkeys.map((passkey) => (
+            <div key={passkey.id} style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ overflowWrap: "anywhere" }}>{passkey.name}</div>
+                <div style={{ color: "var(--muted)", fontSize: "0.8rem" }}>
+                  Added {formatDateTime(passkey.createdAt)} · {passkey.lastUsedAt ? `Last used ${formatDateTime(passkey.lastUsedAt)}` : "Never used"}
+                </div>
+              </div>
+              <button type="button" className="icon-button" onClick={() => renamePasskey(passkey)} title="Rename passkey" aria-label={`Rename passkey ${passkey.name}`}>
+                <PencilIcon />
+              </button>
+              <button type="button" className="icon-button" onClick={() => removePasskey(passkey)} title="Remove passkey" aria-label={`Remove passkey ${passkey.name}`}>
+                <TrashIcon />
+              </button>
+            </div>
+          ))}
+          {passkeyUnavailable ? (
+            <p style={{ color: "var(--muted)", fontSize: "0.85rem" }}>{passkeyUnavailable}</p>
+          ) : (
+            <form onSubmit={addPasskey} style={{ marginTop: 12 }}>
+              <label htmlFor="account-passkey-name">Name for the new passkey</label>
+              <input
+                id="account-passkey-name"
+                value={passkeyName}
+                onChange={(e) => setPasskeyName(e.target.value)}
+                maxLength={64}
+                placeholder="e.g. My laptop"
+              />
+              <label htmlFor="account-passkey-password">Current password</label>
+              <input
+                id="account-passkey-password"
+                type="password"
+                autoComplete="current-password"
+                value={passkeyPassword}
+                onChange={(e) => setPasskeyPassword(e.target.value)}
+              />
+              {enabled && (
+                <>
+                  <label htmlFor="account-passkey-2fa-code">2FA code</label>
+                  <input
+                    id="account-passkey-2fa-code"
+                    autoComplete="one-time-code"
+                    value={passkeyCode}
+                    onChange={(e) => setPasskeyCode(e.target.value)}
+                    maxLength={6}
+                  />
+                </>
+              )}
+              {passkeyError && <p style={{ color: "var(--danger)" }}>{passkeyError}</p>}
+              <button type="submit" disabled={addingPasskey}>
+                {addingPasskey ? "Waiting for the passkey..." : "Add a passkey"}
+              </button>
+            </form>
           )}
         </div>
       </div>

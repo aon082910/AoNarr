@@ -385,6 +385,8 @@ export function isOpenApiPath(method: string, path: string): boolean {
     path === "/health" ||
     path === "/auth/login" ||
     path === "/auth/login/totp" ||
+    path === "/auth/passkeys/login" ||
+    path === "/auth/passkeys/login/options" ||
     path === "/auth/setup" ||
     path === "/auth/setup-status" ||
     path === "/metrics" ||
