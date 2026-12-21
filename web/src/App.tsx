@@ -139,13 +139,13 @@ function NavGroup({
   const [open, setOpen] = useState(!!defaultOpen);
   return (
     <div>
-      <a onClick={() => setOpen((o) => !o)} title={label} style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <button type="button" className="link-button nav-group-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)} title={label} style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
           {icon}
           <span className="nav-label">{label}</span>
         </span>
         <span className="nav-label">{open ? "▾" : "▸"}</span>
-      </a>
+      </button>
       {open && <div style={{ paddingLeft: 12 }}>{children}</div>}
     </div>
   );
