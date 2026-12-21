@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import express, { Router, type Express } from "express";
 import fs from "node:fs";
 import path from "node:path";
+import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { setupTestDb } from "./helpers/testDb.js";
 
@@ -252,6 +253,20 @@ describe("the marks in the document are what the server does", () => {
     householdToken = (await createSession(userId)).token;
   });
 
+  // request(app) starts a new server on a random port of every interface for each request, and on macOS that port can
+  // already belong to another program listening on 127.0.0.1, which then answers instead (a 404, or nothing at all).
+  // With hundreds of requests per case that happened often, so these cases share one server bound to 127.0.0.1 itself.
+  let server: Server;
+
+  beforeAll(async () => {
+    server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
   /** A request path from a template: every parameter is filled with something. */
   const concrete = (template: string): string => `/api${template.replace(/\{[^}]+\}/g, "1")}`;
 
@@ -261,7 +276,7 @@ describe("the marks in the document are what the server does", () => {
     for (const [p, item] of Object.entries<any>(doc.paths)) {
       for (const method of METHODS) {
         if (!item[method]?.["x-aonarr-admin-only"]) continue;
-        const res = await (request(app) as any)[method](concrete(p)).set("X-Session-Token", householdToken);
+        const res = await (request(server) as any)[method](concrete(p)).set("X-Session-Token", householdToken);
         checked++;
         if (res.status !== 403) wrong.push(`${method.toUpperCase()} ${p} answered ${res.status}`);
       }
@@ -276,7 +291,7 @@ describe("the marks in the document are what the server does", () => {
       for (const method of METHODS) {
         const op = item[method];
         if (!op || op.security?.length === 0) continue;
-        const res = await (request(app) as any)[method](concrete(p));
+        const res = await (request(server) as any)[method](concrete(p));
         if (res.status !== 401) wrong.push(`${method.toUpperCase()} ${p} answered ${res.status}`);
       }
     }
