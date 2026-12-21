@@ -1167,7 +1167,21 @@ async function scanAndImportLibraryInner(
         // year, not the premiere's).
         const fileYear = filenameHasMarker && !parsed.airDate ? parsed.titleYear : null;
         let found = matchExistingItem(seriesItems, guessedTitle, showSidecar?.year ?? fileYear, true);
-        if (!found && numberedByList && !showSidecar) {
+        // The show's own folder says whose file this is when the name in the file does not: "Andor.S02E01"
+        // in "Star Wars - Andor/" belongs to that show, and a second show "Andor" sharing its folder is
+        // a duplicate. Episodes of one show already sitting in the folder are not taken as a sign: in a
+        // folder several shows share, they would claim every other show's files.
+        const showDir = SEASON_FOLDER.test(path.basename(parentDir)) ? path.dirname(parentDir) : parentDir;
+        const inShowFolder = !!rootPath && path.resolve(showDir) !== path.resolve(rootPath);
+        if (!found && !showSidecar && inShowFolder && (numberedByList || filenameHasMarker)) {
+          const rootFolderId = fileRootFolders.get(filePath)?.id;
+          const storedFolder = path.relative(path.resolve(rootPath), path.resolve(showDir)).split(path.sep).join("/");
+          const owners = seriesItems.filter(
+            (m) => m.library_folder === storedFolder && (m.root_folder_id == null || Number(m.root_folder_id) === rootFolderId)
+          );
+          if (owners.length === 1) found = { item: owners[0] };
+        }
+        if (!found && !showSidecar && (numberedByList || (filenameHasMarker && inShowFolder))) {
           const folderTitle = guessShowTitleFromFolder(parentDir);
           if (folderTitle && folderTitle !== guessedTitle) found = matchExistingItem(seriesItems, folderTitle, fileYear, true);
         }
