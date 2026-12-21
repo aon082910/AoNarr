@@ -102,6 +102,11 @@ async function insertQbittorrentClient(): Promise<number> {
   );
 }
 
+async function lastRemovedHistory(): Promise<Record<string, unknown>> {
+  const row = (await db.prepare("SELECT data FROM history WHERE event_type = 'removed' ORDER BY id DESC LIMIT 1").get()) as { data: string };
+  return JSON.parse(row.data);
+}
+
 function qbittorrentFetch() {
   return vi.fn(async (url: string) => {
     if (url.includes("/auth/login")) return { ok: true, status: 200, headers: new Headers({ "set-cookie": "SID=abc; Path=/" }), text: async () => "Ok." };
@@ -143,6 +148,36 @@ describe("DELETE /api/activity/queue/:id", () => {
     expect(deleteCall![1].body.get("deleteFiles")).toBe("true");
     expect(await db.prepare("SELECT id FROM queue WHERE id = ?").get(id)).toBeUndefined();
     expect(await db.prepare("SELECT id FROM blocklist WHERE release_title = 'Activity.Movie.2020.1080p'").get()).toBeDefined();
+  });
+
+  it("warns, and keeps the claim out of history, when the client refuses the removal", async () => {
+    const clientId = await insertQbittorrentClient();
+    const id = await insertQueueRow({ status: "downloading", clientId, downloadId: "fakehash1" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/auth/login")) return { ok: true, status: 200, headers: new Headers({ "set-cookie": "SID=abc; Path=/" }), text: async () => "Ok." };
+        return { ok: false, status: 500, json: async () => ({}), text: async () => "" };
+      })
+    );
+
+    const res = await request(app).delete(`/api/activity/queue/${id}`).set("X-Api-Key", apiKey);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ deleted: true, warnings: [expect.stringContaining("qBit")] });
+    expect(await db.prepare("SELECT id FROM queue WHERE id = ?").get(id)).toBeUndefined();
+    expect(await lastRemovedHistory()).toMatchObject({ removedFromClient: false });
+  });
+
+  it("records the removal from the client in history when it went through", async () => {
+    const clientId = await insertQbittorrentClient();
+    const id = await insertQueueRow({ status: "downloading", clientId, downloadId: "fakehash1" });
+    vi.stubGlobal("fetch", qbittorrentFetch());
+
+    const res = await request(app).delete(`/api/activity/queue/${id}`).set("X-Api-Key", apiKey);
+
+    expect(res.status).toBe(204);
+    expect(await lastRemovedHistory()).toMatchObject({ removedFromClient: true });
   });
 
   it("leaves the download at the client with ?removeFromClient=0", async () => {
@@ -332,15 +367,19 @@ describe("DELETE /api/activity/queue/:id — the removal reaches NZBGet, Transmi
       expect(await db.prepare("SELECT id FROM queue WHERE id IN (?, ?)").get(kept, odd)).toBeUndefined();
     });
 
-    it("still removes the queue row when NZBGet cannot be reached", async () => {
+    it("still removes the queue row when NZBGet cannot be reached, and says the download is still there", async () => {
       const clientId = await insertClientRow("nzbget", "nzbget.local", 6789);
       const id = await insertQueueRow({ status: "downloading", clientId, downloadId: "45" });
       vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("connect ECONNREFUSED")));
 
       const res = await request(app).delete(`/api/activity/queue/${id}`).set("X-Api-Key", apiKey);
 
-      expect(res.status).toBe(204);
+      expect(res.status).toBe(200);
+      expect(res.body.deleted).toBe(true);
+      expect(res.body.warnings).toHaveLength(1);
+      expect(res.body.warnings[0]).toContain("ECONNREFUSED");
       expect(await db.prepare("SELECT id FROM queue WHERE id = ?").get(id)).toBeUndefined();
+      expect(await lastRemovedHistory()).toMatchObject({ removedFromClient: false });
     });
   });
 

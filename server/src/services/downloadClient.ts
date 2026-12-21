@@ -3008,16 +3008,28 @@ export async function applyRemotePathMapping(downloadClientId: number, remotePat
  * specifically to keep that data around; callers pass deleteFiles accordingly).
  */
 export async function removeQueueItemDownload(queueItem: Pick<QueueItem, "downloadClientId" | "downloadId" | "title">, deleteFiles: boolean): Promise<void> {
-  if (!queueItem.downloadClientId || !queueItem.downloadId) return;
   try {
-    const clientRow = await db.prepare("SELECT * FROM download_clients WHERE id = ?").get(queueItem.downloadClientId);
-    if (!clientRow) return;
-    const client = downloadClientFromRow(clientRow as any);
-    const adapter = getDownloadClientAdapter(client.type);
-    if (!adapter.removeDownload) return;
-    await adapter.removeDownload(client, queueItem.downloadId, deleteFiles);
+    await removeQueueItemDownloadOrThrow(queueItem, deleteFiles);
   } catch (err) {
     log.warn(`[downloadClient] failed to remove completed download for "${queueItem.title}" from its client:`, (err as Error).message);
+  }
+}
+
+/**
+ * The same removal, for a caller that has to tell someone when the client refused or could not be
+ * reached (an admin removing a queue item by hand). The error names the client.
+ */
+export async function removeQueueItemDownloadOrThrow(queueItem: Pick<QueueItem, "downloadClientId" | "downloadId" | "title">, deleteFiles: boolean): Promise<void> {
+  if (!queueItem.downloadClientId || !queueItem.downloadId) return;
+  const clientRow = await db.prepare("SELECT * FROM download_clients WHERE id = ?").get(queueItem.downloadClientId);
+  if (!clientRow) return;
+  const client = downloadClientFromRow(clientRow as any);
+  const adapter = getDownloadClientAdapter(client.type);
+  if (!adapter.removeDownload) return;
+  try {
+    await adapter.removeDownload(client, queueItem.downloadId, deleteFiles);
+  } catch (err) {
+    throw new Error(`${client.name}: ${(err as Error).message}`);
   }
 }
 
