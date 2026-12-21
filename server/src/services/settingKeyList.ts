@@ -87,6 +87,7 @@ export const SETTING_KEY_LIST: readonly string[] = [
   "allowedHosts",
   "lastFullScanAt",
   "localNetworks",
+  "trustedProxies",
   "lastHealthIssueSources",
   "lastHealthIssueSummary",
   "lastNotifiedUpdate",
