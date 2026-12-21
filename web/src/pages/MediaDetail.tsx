@@ -49,6 +49,7 @@ import { displayableImageUrl } from "../utils/artwork.js";
 import { useContentRatings } from "../hooks/useContentRatings.js";
 import { notify } from "../utils/notify.js";
 import { confirmDialog } from "../utils/confirmDialog.js";
+import { deleteFilesLabel } from "../utils/deleteFilesLabel.js";
 import { promptDialog } from "../utils/promptDialog.js";
 
 /** Maps a recognized external-id provider key to a link builder — unrecognized providers still
@@ -1058,14 +1059,14 @@ export default function MediaDetail() {
       message: `Remove "${item.title}" from AoNarr?`,
       danger: true,
       options: [
-        { key: "deleteFiles", label: "Also delete the file(s) (moved to the Recycle Bin, not permanently gone)" },
+        { key: "deleteFiles", label: await deleteFilesLabel(false) },
         { key: "addExclusion", label: "Add to Import Exclusions (so an active import list won't just re-add it)" },
       ],
     });
     if (!confirmed) return;
     const params = [confirmed.values.deleteFiles && "deleteFiles=1", confirmed.values.addExclusion && "addExclusion=1"].filter(Boolean).join("&");
     const result = await api.del<{ warnings?: string[] } | undefined>(`/media/${item.id}${params ? `?${params}` : ""}`);
-    // Removed, but a folder of it could not be cleaned up (its storage did not answer).
+    // Removed, but a folder of it was left in place (another title's files are in it, or its storage did not answer).
     for (const warning of result?.warnings ?? []) notify.error(warning, 10000);
     navigate(`/library/${item.type}`);
   }
