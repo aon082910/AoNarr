@@ -330,6 +330,22 @@ describe("searchMetadata: series/anime/sports/ppv", () => {
     expect(bare[0]).toEqual({ title: "Bare", year: null, overview: null, posterUrl: null, externalIds: { tvmaze: "2" } });
   });
 
+  it("TVMaze search keeps the TVDB and IMDb ids TVMaze lists for the show, after its own id", async () => {
+    stub([
+      {
+        test: (u) => u.includes("api.tvmaze.com/search/shows"),
+        response: ok([
+          { show: { id: 67017, name: "X", externals: { tvrage: null, thetvdb: 431162, imdb: "tt26743760" } } },
+          { show: { id: 3, name: "Y", externals: { tvrage: null, thetvdb: null, imdb: null } } },
+        ]),
+      },
+    ]);
+    const results = await metadata.searchMetadata("series", "x", "tvmaze");
+    expect(results[0].externalIds).toEqual({ tvmaze: "67017", tvdb: "431162", imdb: "tt26743760" });
+    expect(Object.keys(results[0].externalIds)[0]).toBe("tvmaze");
+    expect(results[1].externalIds).toEqual({ tvmaze: "3" });
+  });
+
   it("Trakt series search maps fields", async () => {
     setSetting("traktClientId", "cid");
     stub([{ test: (u) => u.includes("api.trakt.tv/search/show"), response: ok([{ show: { title: "X", year: 2010, overview: "ov", ids: { trakt: 3 } } }]) }]);
@@ -839,6 +855,9 @@ describe("fetchByExternalId", () => {
     stub([{ test: (u) => u.includes("api.tvmaze.com/shows/5"), response: ok({ id: 5, name: "X", premiered: "2010-01-01", summary: "<p>ov</p>", image: { medium: "http://img" } }) }]);
     expect(await metadata.fetchByExternalId("series", "tvmaze", "5")).toEqual({ title: "X", year: 2010, overview: "ov", posterUrl: "http://img", externalIds: { tvmaze: "5" }, status: null });
 
+    stub([{ test: (u) => u.includes("api.tvmaze.com/shows/67017"), response: ok({ id: 67017, name: "X", externals: { tvrage: null, thetvdb: 431162, imdb: "tt26743760" } }) }]);
+    expect((await metadata.fetchByExternalId("series", "tvmaze", "67017")).externalIds).toEqual({ tvmaze: "67017", tvdb: "431162", imdb: "tt26743760" });
+
     stub([{ test: (u) => u.includes("api.tvmaze.com/shows/999"), response: notOk(404) }]);
     await expect(metadata.fetchByExternalId("series", "tvmaze", "999")).rejects.toThrow('No TVMaze show found for id "999"');
 
@@ -1210,6 +1229,12 @@ describe("fetchSeriesEpisodesFor", () => {
       { seasonNumber: 1, episodeNumber: 1, title: null, airDate: null, overview: null },
       { seasonNumber: 1, episodeNumber: 2, title: null, airDate: null, overview: null },
     ]);
+  });
+
+  it("lists a show whose ids start with tvmaze from TVMaze, though a TVDB id came with them and no TVDB key is set", async () => {
+    const fetchMock = stub([{ test: (u) => u.includes("api.tvmaze.com/shows/5/episodes"), response: ok([{ season: 2, number: 1, name: "Ep", airdate: "2025-01-10" }]) }]);
+    expect(await metadata.fetchSeriesEpisodesFor({ tvmaze: "5", tvdb: "9", imdb: "tt1" })).toEqual([{ seasonNumber: 2, episodeNumber: 1, title: "Ep", airDate: "2025-01-10", overview: null }]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("returns [] when no known id is present", async () => {

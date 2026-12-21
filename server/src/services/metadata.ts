@@ -833,6 +833,16 @@ async function fetchSeriesEpisodesTvdb(tvdbId: string): Promise<MetadataEpisode[
   }));
 }
 
+/** TVMaze's own id first, then the TVDB and IMDb ids it lists for the show (TheXEM's scene numbering is keyed by
+ * the TVDB one). Its own id stays first: that is how fetchSeriesEpisodesFor tells the show is TVMaze's. */
+function tvmazeExternalIds(show: any): Record<string, string> {
+  return {
+    tvmaze: String(show.id),
+    ...(show.externals?.thetvdb ? { tvdb: String(show.externals.thetvdb) } : {}),
+    ...(show.externals?.imdb ? { imdb: String(show.externals.imdb) } : {}),
+  };
+}
+
 async function searchSeriesTvmaze(query: string): Promise<MetadataSearchResult[]> {
   const url = new URL("https://api.tvmaze.com/search/shows");
   url.searchParams.set("q", query);
@@ -845,7 +855,7 @@ async function searchSeriesTvmaze(query: string): Promise<MetadataSearchResult[]
     year: r.show.premiered ? Number(r.show.premiered.slice(0, 4)) : null,
     overview: r.show.summary ? r.show.summary.replace(/<[^>]+>/g, "") : null,
     posterUrl: r.show.image?.medium || null,
-    externalIds: { tvmaze: String(r.show.id) },
+    externalIds: tvmazeExternalIds(r.show),
   }));
 }
 
@@ -3057,7 +3067,7 @@ export async function fetchByExternalId(type: MediaType, provider: string, id: s
         year: s.premiered ? Number(s.premiered.slice(0, 4)) : null,
         overview: s.summary ? s.summary.replace(/<[^>]+>/g, "") : null,
         posterUrl: s.image?.medium || null,
-        externalIds: { tvmaze: String(s.id) },
+        externalIds: tvmazeExternalIds(s),
         status: s.status || null,
       };
     }
@@ -3309,7 +3319,12 @@ const SERIES_EPISODE_FETCHERS: Record<string, (id: string) => Promise<MetadataEp
 /** Dispatches to the right episode-fetch implementation based on which provider's id is present,
  * preferring tmdb > tvdb > tvmaze > trakt > anilist when an item has more than one. */
 export async function fetchSeriesEpisodesFor(externalIds: Record<string, string>): Promise<MetadataEpisode[]> {
+  // Ids that start with tvmaze are a show added through TVMaze, whose result carries the show's TVDB id too
+  // (tvmazeExternalIds). That id is no reason to list the show from TVDB: its seasons may be split differently
+  // from the rows the show has, and it needs an API key TVMaze does not.
+  const tvmazeOwn = Object.keys(externalIds)[0] === "tvmaze";
   for (const provider of ["tmdb", "tvdb", "tvmaze", "trakt", "anilist"]) {
+    if (provider === "tvdb" && tvmazeOwn) continue;
     if (externalIds[provider]) return SERIES_EPISODE_FETCHERS[provider](externalIds[provider]);
   }
   return [];
