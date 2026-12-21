@@ -59,7 +59,7 @@ function okText(text: string) {
 }
 
 function notOk(status: number) {
-  return { ok: false, status, json: async () => ({}) };
+  return { ok: false, status, headers: new Headers(), json: async () => ({}) };
 }
 
 function stub(routes: Route[]) {
@@ -1619,7 +1619,9 @@ describe("fetchArtistAlbumsFor", () => {
     expect((await pending)?.albums).toHaveLength(100);
 
     stub([{ test: (u) => u.includes("musicbrainz.org/ws/2/release-group"), response: notOk(503) }]);
-    await expect(metadata.fetchArtistAlbumsFor({ musicbrainz: "mbid-1" })).rejects.toThrow("MusicBrainz album lookup failed: HTTP 503");
+    const failure = expect(metadata.fetchArtistAlbumsFor({ musicbrainz: "mbid-1" })).rejects.toThrow("MusicBrainz album lookup failed: HTTP 503");
+    await vi.runAllTimersAsync();
+    await failure;
   });
 
   it("Deezer: follows `next` via the index param instead of stopping at 100 albums", async () => {

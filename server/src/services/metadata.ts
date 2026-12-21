@@ -199,6 +199,26 @@ function requestSpacer(gapMs: number): () => Promise<void> {
   };
 }
 
+/** MusicBrainz asks one client for about one request a second. Every request goes through this one
+ * gate, because the limit is on all of them together: a search, an artist's album pages and the two
+ * lookups of each album's tracks were each paced on their own, and the two lookups went out back to back. */
+const musicbrainzSlot = requestSpacer(1100);
+const MUSICBRAINZ_ATTEMPTS = 5;
+
+/** A MusicBrainz request in its turn. Its 503 is routine, not an outage: the server answers it to a
+ * share of all requests whenever it is busy ("x-ratelimit-zone: global"), however slowly one client
+ * asks, with a Retry-After of a second. So a 503 is asked again, after 1, 2, 4 and 8 seconds (or the
+ * wait it names when that is longer, ten at most); the last attempt's response is returned whatever it is. */
+async function musicbrainzFetch(url: string): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    await musicbrainzSlot();
+    const res = await fetchWithTimeout(url, { headers: { "User-Agent": MUSICBRAINZ_USER_AGENT } });
+    if (res.status !== 503 || attempt >= MUSICBRAINZ_ATTEMPTS) return res;
+    const namedMs = Number(res.headers.get("Retry-After")) * 1000;
+    await sleep(Math.min(Math.max(namedMs > 0 ? namedMs : 0, 1000 * 2 ** (attempt - 1)), 10_000));
+  }
+}
+
 /** Reads every page of a provider's paged child list (albums, books, issues, chapters) — Add and
  * Refresh both only ever see what this returns, so a first-page-only read left the rest missing
  * for good. `fetchPage` gets the page index and how many raw items were collected so far (the
@@ -1045,7 +1065,7 @@ async function searchArtistsMusicbrainz(query: string): Promise<MetadataSearchRe
   url.searchParams.set("fmt", "json");
   url.searchParams.set("limit", "15");
 
-  const res = await fetch(url.toString(), { headers: { "User-Agent": MUSICBRAINZ_USER_AGENT } });
+  const res = await musicbrainzFetch(url.toString());
   if (!res.ok) throw new Error(`MusicBrainz artist search failed: HTTP ${res.status}`);
   const body: any = await res.json();
 
@@ -1069,13 +1089,9 @@ function configuredAlbumTypes(): string[] {
   return types.length > 0 ? types : ["album"];
 }
 
-/** MusicBrainz allows about one request per second per client and answers faster paging with 503s. */
-const MUSICBRAINZ_PAGE_GAP_MS = 1100;
-
 async function fetchArtistAlbumsMusicbrainz(mbid: string, profile: MetadataProfile | null = null): Promise<MetadataSubItem[]> {
   const types = musicbrainzTypeFilter(profile, configuredAlbumTypes());
-  const groups = await collectPages<any>(20, async (page, collected) => {
-    if (page > 0) await sleep(MUSICBRAINZ_PAGE_GAP_MS);
+  const groups = await collectPages<any>(20, async (_page, collected) => {
     const url = new URL("https://musicbrainz.org/ws/2/release-group");
     url.searchParams.set("artist", mbid);
     url.searchParams.set("fmt", "json");
@@ -1083,7 +1099,7 @@ async function fetchArtistAlbumsMusicbrainz(mbid: string, profile: MetadataProfi
     url.searchParams.set("offset", String(collected));
     url.searchParams.set("type", types);
 
-    const res = await fetch(url.toString(), { headers: { "User-Agent": MUSICBRAINZ_USER_AGENT } });
+    const res = await musicbrainzFetch(url.toString());
     if (!res.ok) throw new Error(`MusicBrainz album lookup failed: HTTP ${res.status}`);
     const body: any = await res.json();
     const items: any[] = body["release-groups"] ?? [];
@@ -1127,7 +1143,7 @@ async function fetchAlbumTracksMusicbrainz(releaseGroupMbid: string): Promise<Me
   const rgUrl = new URL(`https://musicbrainz.org/ws/2/release-group/${releaseGroupMbid}`);
   rgUrl.searchParams.set("inc", "releases");
   rgUrl.searchParams.set("fmt", "json");
-  const rgRes = await fetchWithTimeout(rgUrl.toString(), { headers: { "User-Agent": MUSICBRAINZ_USER_AGENT } });
+  const rgRes = await musicbrainzFetch(rgUrl.toString());
   if (!rgRes.ok) throw new Error(`MusicBrainz release-group lookup failed: HTTP ${rgRes.status}`);
   const rgBody: any = await rgRes.json();
 
@@ -1137,7 +1153,7 @@ async function fetchAlbumTracksMusicbrainz(releaseGroupMbid: string): Promise<Me
   const relUrl = new URL(`https://musicbrainz.org/ws/2/release/${releaseId}`);
   relUrl.searchParams.set("inc", "recordings");
   relUrl.searchParams.set("fmt", "json");
-  const relRes = await fetchWithTimeout(relUrl.toString(), { headers: { "User-Agent": MUSICBRAINZ_USER_AGENT } });
+  const relRes = await musicbrainzFetch(relUrl.toString());
   if (!relRes.ok) throw new Error(`MusicBrainz release lookup failed: HTTP ${relRes.status}`);
   const relBody: any = await relRes.json();
 
@@ -3187,7 +3203,7 @@ export async function fetchByExternalId(type: MediaType, provider: string, id: s
     case "musicbrainz": {
       if (type !== "artist") throw new Error(`MusicBrainz id lookup isn't available for "${type}"`);
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error(`"${id}" is not a MusicBrainz id`);
-      const res = await fetchWithTimeout(`https://musicbrainz.org/ws/2/artist/${id.toLowerCase()}?fmt=json`, { headers: { "User-Agent": MUSICBRAINZ_USER_AGENT } });
+      const res = await musicbrainzFetch(`https://musicbrainz.org/ws/2/artist/${id.toLowerCase()}?fmt=json`);
       if (!res.ok) throw new Error(res.status === 404 ? `No MusicBrainz artist found for id "${id}"` : `MusicBrainz lookup failed: HTTP ${res.status}`);
       const a: any = await res.json();
       if (!a?.id || !a?.name) throw new Error(`No MusicBrainz artist found for id "${id}"`);

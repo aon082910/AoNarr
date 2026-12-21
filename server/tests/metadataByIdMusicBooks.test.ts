@@ -24,7 +24,7 @@ function routedFetch(routes: Route[]) {
   });
 }
 const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
-const status = (code: number) => ({ ok: false, status: code, json: async () => ({}) });
+const status = (code: number) => ({ ok: false, status: code, headers: new Headers(), json: async () => ({}) });
 
 describe("fetchByExternalId: musicbrainz", () => {
   it("reads an artist by its id, with the artwork Deezer has for that name", async () => {
@@ -56,7 +56,15 @@ describe("fetchByExternalId: musicbrainz", () => {
     vi.stubGlobal("fetch", routedFetch([{ test: (u) => u.includes("musicbrainz.org"), response: status(404) }]));
     await expect(metadata.fetchByExternalId("artist", "musicbrainz", MBID)).rejects.toThrow(`No MusicBrainz artist found for id "${MBID}"`);
     vi.stubGlobal("fetch", routedFetch([{ test: (u) => u.includes("musicbrainz.org"), response: status(503) }]));
-    await expect(metadata.fetchByExternalId("artist", "musicbrainz", MBID)).rejects.toThrow("MusicBrainz lookup failed: HTTP 503");
+    // A 503 is asked again a few times before it is reported.
+    vi.useFakeTimers();
+    try {
+      const failure = expect(metadata.fetchByExternalId("artist", "musicbrainz", MBID)).rejects.toThrow("MusicBrainz lookup failed: HTTP 503");
+      await vi.runAllTimersAsync();
+      await failure;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -81,6 +89,8 @@ describe("fetchByExternalId: musicbrainz, when Deezer does not answer", () => {
     const fetchMock = vi.fn((url: string) => (url.includes("musicbrainz.org") ? Promise.resolve(ok({ id: MBID, name: "Massive Attack" })) : new Promise<never>(() => undefined)));
     vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers();
+    // Clear of the previous test's MusicBrainz request, so this one is not held for its turn.
+    vi.setSystemTime(Date.now() + 60_000);
     let answer: any;
     const pending = metadata.fetchByExternalId("artist", "musicbrainz", MBID).then((a) => (answer = a));
     await vi.advanceTimersByTimeAsync(2900);
