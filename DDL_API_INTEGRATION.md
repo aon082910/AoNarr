@@ -205,9 +205,8 @@ a separate gate. Both are part of `.github/workflows/server-tests.yml`.
 ## Order of work
 
 1. **Issue upstream** (AoNarr house rule: anything that adds a dependency, a
-   database table or a setting needs an agreed issue first) — the text is agreed
-   with the maintainer before it is filed, and the filed issue is linked in the
-   appendix of this document.
+   database table or a setting needs an agreed issue first) — filed as
+   [#100](https://github.com/aon082910/AoNarr/issues/100).
 2. `ddl-api` indexer protocol + the DDL branch of the grab.
 3. `addLinks` on the adapter interface.
 4. The three adapters.
@@ -221,8 +220,10 @@ anything that adds a dependency, a database table or a setting. This integration
 needs one: it adds an indexer protocol, a link handover and three download client
 adapters.
 
-The issue text is agreed with the maintainer before it is filed; the filed issue is
-linked here.
+Filed as [#100 — Feature request: Support for DDL API indexers (beta indexer with test access available)](https://github.com/aon082910/AoNarr/issues/100).
+
+The issue deliberately does not name the server side. The indexer is reachable for
+testing, and the credentials are handed over in a private message, not in public.
 
 ## References
 
