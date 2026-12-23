@@ -6,8 +6,8 @@
 client adapters (JDownloader, Haul, pyLoad) so that the links a DDL server
 resolves can be handed to a downloader AoNarr drives itself.
 
-This document is the design for the AoNarr side of the DDLnzb ↔ AoNarr
-integration. The server contract it implements is fixed by DDLnzb and lives
+This document is the design for the AoNarr side of the DDL API integration.
+The server contract it implements is fixed by the indexer project and lives
 there: `specs/004-ddl-api-indexer/contracts/ddl-api-server.md`. **That document
 is the authority.** Where this one and that one disagree, that one wins.
 
@@ -19,7 +19,7 @@ dot-path field mapping). None of that speaks the DDL API v1: that protocol
 searches by `imdb_id`, `season` and `episode`, identifies releases by an opaque
 id, and hands the download to the client rather than to the server.
 
-DDLnzb wants to offer the DDL API v1 as a server. The interesting half for an
+The indexer project wants to offer the DDL API v1 as a server. The interesting half for an
 *arr is the search and the handover of the resolved links; the file transfer is
 the *arr's own job, because the *arr already owns a download client. So the
 integration has two parts:
@@ -33,9 +33,9 @@ changes are proposed but not released — so AoNarr is the first client to imple
 it.
 
 **Why not the generic JSON adapter?** It gives one URL per result, and a DDL
-release is N links plus a password. The only single-URL handover DDLnzb has today
-is the NZB (`/api/download?payload=…`), and neither JDownloader nor Haul reads an
-NZB — that is exactly why the DDLnzb bridge exists in the first place. So the
+release is N links plus a password. The only single-URL handover the indexer
+project has today is the NZB (`/api/download?payload=…`), and neither JDownloader nor
+Haul reads an NZB — that is exactly why its bridge exists in the first place. So the
 handover needs new code in AoNarr either way; the generic adapter does not save
 it. It stays as it is, for servers that offer nothing but a simple JSON search.
 
@@ -54,7 +54,7 @@ the *arr apps use (their API path field ships prefilled with `/api/v1`). The API
 goes in `Authorization: Bearer <key>`, which is what the existing `ddl` adapter
 already does.
 
-AoNarr must **read `capabilities`** rather than assume. In DDLnzb's case that
+AoNarr must **read `capabilities`** rather than assume. In the indexer project's case that
 means `capabilities.downloads.create` is `false`: the server does not download,
 it searches and hands over links. AoNarr therefore never calls `POST /downloads`
 on a DDL API server — it goes straight to the `links` extension.
@@ -100,7 +100,7 @@ The handover costs the account's daily download quota — the fetch **is** the
 download, and the DDL API is not a free pass around the account's limits. AoNarr
 should treat a quota error as a quota error, not as a failed release.
 
-DDLnzb resolves links **in advance** (its scraper pipeline leaves them resolved
+The server resolves links **in advance** (its pipeline leaves them resolved
 in the database), so every release that comes out of the search already has
 usable links and the handover always succeeds. The extension can still answer
 `409 links_not_ready` for a release fetched by id directly — AoNarr then waits
@@ -177,7 +177,7 @@ of that check belongs in the pull request description.
 
 The remote path mapping (`applyRemotePathMapping`) applies here as it does for
 qBittorrent: the client reports the path in **its own** filesystem, and AoNarr maps
-it for the import. This is the same problem the DDLnzb bridge solved with the
+it for the import. This is the same problem the indexer project's bridge solved with the
 "Remote Path Mapping" in the *arr apps, and the same trap: a mapping that only
 exists in one of the two systems leaves the finished download unimported.
 
@@ -229,7 +229,7 @@ testing, and the credentials are handed over in a private message, not in public
 
 - DDL API v1 — the protocol this integration targets; the source specification is
   deliberately not linked here
-- DDLnzb server contract: `specs/004-ddl-api-indexer/contracts/ddl-api-server.md`
-  (in the DDLnzb repository) and the public instance `https://ddlnzb.pages.dev/api/v1`
+- Server contract: `specs/004-ddl-api-indexer/contracts/ddl-api-server.md` in the
+  indexer project's repository (deliberately not linked here)
 - Haul API: https://firsttris.github.io/haul/development.html
 - pyLoad: https://github.com/pyload/pyload
